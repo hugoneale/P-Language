@@ -3,6 +3,9 @@
   p check FILE [--json]                 preprocess, parse, verify; --json gives machine-readable diagnostics for AI tools
   p run FILE FN [ARG...] [--target T]   T = auto (default) | vm | x86_64. ARG: integer, float like 2.5f, s:TEXT, hex:BYTES, zero:N
   p build FILE -o OUT [--target T]      T = portable (PTH1, default) | x86_64 | aarch64 ; add --no-inline --no-learn --keep-all
+  p bundle FILE FN ARG... -o F.json     reproducible bug bundle (source, args, forensic trace)
+  p explain CODE | p codes              what an error code means and the usual fixes
+  Report options (any command): --report off|min|normal|verbose|forensic  --format text|json|ai  --mode dev|test|release
   p ir FILE                             optimised IR
   p fmt FILE [-w]                       canonical formatting of core P (indentation)
   p tune FILE FN SPEC...                genetic search of compiler genes for FN, e.g. b:1000000 i:0 ; records into profiles.json
@@ -12,19 +15,26 @@ Exit code 0 = ok, 1 = rejected or trapped."""
 import sys, os, re, json, platform, ctypes, mmap
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
 from pcore import *
-import popt, ppre, plearn
+import popt, ppre, plearn, preport
 
 def front(path, inline=True, learn=True, keep_all=False):
     src = open(path).read()
     here = os.path.dirname(os.path.abspath(path)); root = ppre.project_root(here)
+    ppre.PRAGMAS.clear()
     text, designs, deps = ppre.preprocess(src, root, search=[here], path=path)
-    mod = decode(encode(parse(text))); verify(mod)
+    dbg = None
+    try:
+        dbg = parse(text); verify(dbg)
+        mod = decode(encode(dbg))
+    except PError as e:
+        e.text, e.mod = text, dbg
+        raise
     if not keep_all: mod = ppre.shake(mod)
     ninl = 0
     if inline: mod, ninl = popt.inline(mod)
     flags, back, srcs = plearn.plan(mod, use=learn)
     mod = popt.optimize(mod, per_fn=flags); verify(mod)
-    return mod, dict(text=text, designs=designs, deps=deps, back=back, srcs=srcs, inlined=ninl)
+    return mod, dict(dbg=dbg, text=text, designs=designs, deps=deps, back=back, srcs=srcs, inlined=ninl)
 
 def diag(path, e):
     msg = str(e); m = re.match(r'(?:fn \S+, )?line (\d+): (.*)', msg) or re.match(r'fn (\S+), instr (\d+): (.*)', msg)
@@ -107,14 +117,42 @@ def main(argv):
         if flag('-w'): open(rest[0], 'w').write(t)
         else: sys.stdout.write(t)
         return 0
+    if cmd == 'explain':
+        print(preport.explain(rest[0] if rest else 'E-GENERIC')); return 0
+    if cmd == 'bundle':   # p bundle FILE FN ARGS... -o bundle.json : a reproducible bug report
+        ppre.MODE = 'dev'; pos = [a for k, a in enumerate(rest) if not a.startswith('--') and not (k and rest[k - 1] in ('-o',)) and a != '-o']
+        path, name, raw = pos[0], pos[1], [conv(a) for a in pos[2:]]
+        try: mod, info = front(path, inline=False, learn=False)
+        except PError as e: print(preport.render_diag(e, getattr(e, 'text', None), getattr(e, 'mod', None), 'forensic', 'json', path)[1]); return 1
+        r, rep = preport.run_checked(info['dbg'], info['text'], name, [bytearray(a) if isinstance(a, bytearray) else a for a in raw], level='forensic', fmt='json')
+        b = dict(tool='p', fn=name, args=[a.hex() if isinstance(a, bytearray) else a for a in raw], source=open(path).read(), result=r, report=rep[0] if rep else None, replay=f'p run {path} {name} ' + ' '.join(pos[2:]) + ' --report forensic')
+        out = opt('-o', 'bug-bundle.json'); open(out, 'w').write(json.dumps(b, indent=1)); print(f'wrote {out} ({"TRAP " + rep[0]["code"] if rep else "no trap: result " + str(r)})'); return 0
+    if cmd == 'codes':
+        for c in preport.CATALOG: print(c, '-', preport.CATALOG[c][1])
+        return 0
     if not rest: print(__doc__); return 1
     path = rest[0]
+    ppre.MODE = opt('--mode') or os.environ.get('P_MODE') or 'dev'
+    rfmt = preport.resolve_format(opt('--format') or ('json' if flag('--json') else None))
+    toml = None
+    try:
+        import tomllib
+        pt = os.path.join(ppre.project_root(os.path.dirname(os.path.abspath(path))), 'p.toml')
+        if os.path.exists(pt):
+            tm = tomllib.load(open(pt, 'rb'))
+            toml = tm.get('report', {}).get('level'); ppre.MODE = opt('--mode') or os.environ.get('P_MODE') or tm.get('build', {}).get('mode', ppre.MODE)
+    except Exception: pass
     try:
         mod, info = front(path, inline=not flag('--no-inline'), learn=not flag('--no-learn'), keep_all=flag('--keep-all'))
     except (PError, OSError) as e:
-        if flag('--json'): print(json.dumps(diag(path, e)))
+        level, _ = preport.resolve_level(opt('--report'), ppre.MODE, ppre.PRAGMAS.get('report'), toml)
+        if isinstance(e, PError) and level != 'off':
+            d, txt = preport.render_diag(e, getattr(e, 'text', None), getattr(e, 'mod', None), level, rfmt, path)
+            print(txt)
+        elif level == 'off': pass
         else: print(f'REJECTED: {e}')
         return 1
+    level, _ = preport.resolve_level(opt('--report'), ppre.MODE, ppre.PRAGMAS.get('report'), toml)
     if cmd == 'check':
         n = sum(len(f.body) for f in mod.funcs)
         if flag('--json'):
@@ -152,19 +190,50 @@ def main(argv):
         print(f"{name}: default {e['default_ms']} ms, tuned {e['tuned_ms']} ms, gain {e['gain']:+.1f}%, genes {e['genes'] or 'default'} (saved to profiles.json)")
         return 0
     if cmd == 'run':
-        name, raw = rest[1], [conv(a) for a in rest[2:] if not a.startswith('--') and a not in ('vm', 'auto', 'x86_64')]
+        VALOPT = ('--target', '--report', '--format', '--mode', '-o')
+        pos = [a for k, a in enumerate(rest) if not a.startswith('--') and not (k and rest[k - 1] in VALOPT)]
+        name, raw = pos[1], [conv(a) for a in pos[2:]]
         tgt = opt('--target', 'auto')
         if mod.func(name) is None:
             print(f'REJECTED: no function {name!r}; have {[f.name for f in mod.funcs]}'); return 1
         f = mod.funcs[mod.func(name)]
         if len(raw) != len(f.params): print(f'REJECTED: {name} takes {len(f.params)} arguments, got {len(raw)}'); return 1
         native = tgt == 'x86_64' or (tgt == 'auto' and host_has_native() and not mod.imports)
+        mk = lambda: [Buf(bytearray(a)) if isinstance(a, bytearray) else a & M64 for a in raw]
+        def vm_run(hook_level=None):
+            r = run_vm(mod, name, mk())
+            return None if f.ret is None else s64(r or 0)
+        def replay(why):
+            r, rep = preport.run_checked(info['dbg'], info['text'], name, [bytearray(a) if isinstance(a, bytearray) else a for a in raw], level=max(level, 'normal', key=preport.LEVELS.index) if level != 'off' else 'normal', fmt=rfmt)
+            if rep is None: return emit(dict(ok=False, code='E-NATIVE-TRAP', message=why + '; the checked VM did not reproduce it'), why)
+            d, txt = rep
+            if level != 'off': print(txt)
+            return 1
+        def emit(d, txt):
+            print(txt); return 1
         try:
-            if native: r = run_native(mod, name, raw, info['back'])
-            else: r = s64(run_vm(mod, name, [Buf(a) if isinstance(a, bytearray) else a & M64 for a in raw]) or 0) if f.ret else run_vm(mod, name, [Buf(a) if isinstance(a, bytearray) else a & M64 for a in raw])
+            if native:
+                rd, wr = os.pipe(); pid = os.fork()
+                if pid == 0:
+                    os.close(rd)
+                    try:
+                        r = run_native(mod, name, raw, info['back']); os.write(wr, str(r).encode())
+                    finally: os._exit(0)
+                os.close(wr); data = os.read(rd, 100); _, st = os.waitpid(pid, 0); os.close(rd)
+                if not data:
+                    return replay(f'native code trapped (signal {os.WTERMSIG(st) if os.WIFSIGNALED(st) else "?"}); replayed in the checked VM')
+                r = int(data)
+            else:
+                r = vm_run()
         except PTrap as e:
-            print(f'TRAP: {e}'); return 1
-        print('ok' if f.ret is None else r); return 0
+            r, rep = preport.run_checked(info['dbg'], info['text'], name, [bytearray(a) if isinstance(a, bytearray) else a for a in raw], level=level if level != 'off' else 'min', fmt=rfmt)
+            if rep is None:
+                print(f'TRAP: {e}'); return 1
+            if level != 'off': print(rep[1])
+            return 1
+        if flag('--json') or rfmt != 'text': print(json.dumps(dict(ok=True, result=None if f.ret is None else r)))
+        else: print('ok' if f.ret is None else r)
+        return 0
     print(__doc__); return 1
 
 if __name__ == '__main__':

@@ -1,7 +1,25 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="P language">
-  <rect width="512" height="512" rx="112" fill="#0D1117"/>
-  <g transform="translate(-11 0)">
-  <path d="M182 368 V144 H272 A80 80 0 0 1 272 304 H182" fill="none" stroke="#3DF2C8" stroke-width="64" stroke-linecap="round" stroke-linejoin="round"/>
-  <circle cx="272" cy="224" r="26" fill="#FF6B4A"/>
-  </g>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024"><defs>
+<linearGradient id="gTop" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stop-color="#F2552C"/><stop offset="1" stop-color="#FF8A1F"/></linearGradient>
+<linearGradient id="gRight" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stop-color="#F2552C"/><stop offset=".45" stop-color="#FF7A1A"/><stop offset="1" stop-color="#FFB11A"/></linearGradient>
+<linearGradient id="gFoot" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FF6A2A"/><stop offset="1" stop-color="#FFA51A"/></linearGradient>
+<linearGradient id="gRed" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7A2147"/><stop offset=".5" stop-color="#E8432F"/><stop offset="1" stop-color="#F2552C"/></linearGradient>
+<linearGradient id="gTri" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FF8A1F"/><stop offset="1" stop-color="#F2452C"/></linearGradient>
+<linearGradient id="gShade" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#5A1A3C" stop-opacity=".9"/><stop offset="1" stop-color="#5A1A3C" stop-opacity="0"/></linearGradient>
+</defs><rect width="1024" height="1024" fill="#F7F8FA"/><g id="p-mark">
+<polygon points="305,258 512,135 720,258 650,293 512,215 375,293" fill="url(#gTop)"/>
+<polygon points="512,135 720,258 650,293" fill="#FF9A1F" opacity=".55"/>
+<polygon points="305,258 375,293 375,665 305,625" fill="#1B2230"/>
+<polygon points="305,258 375,293 375,420 305,400" fill="#232C3B"/>
+<path d="M375,293 L512,215 L650,293 L650,420 L512,508 L445,470 L375,455 Z M445,333 L512,298 L585,333 L585,425 L512,462 L445,425 Z" fill="#222B3A" fill-rule="evenodd"/>
+<polygon points="375,293 512,215 512,298 445,333" fill="#1B2230"/>
+<polygon points="512,215 650,293 650,420 585,425 585,333 512,298" fill="#2D3748"/>
+<polygon points="650,293 720,258 720,465 512,588 512,508 650,420" fill="url(#gRight)"/>
+<polygon points="720,258 720,465 650,420 650,293" fill="#FFA51A" opacity=".5"/>
+<polygon points="445,470 512,508 512,588 445,548" fill="url(#gRed)"/>
+<polygon points="375,455 445,410 445,628 375,665" fill="url(#gFoot)"/>
+<polygon points="375,455 445,410 445,548 375,520" fill="#F2552C" opacity=".55"/>
+<polygon points="375,455 445,410 445,470 405,470" fill="url(#gShade)"/>
+<polygon points="445,335 582,333 512,445" fill="url(#gTri)"/>
+<polygon points="445,335 512,445 478,385" fill="#C8301F" opacity=".7"/>
+<polygon points="445,335 582,333 520,352" fill="#FFB11A" opacity=".8"/>
+</g><text x="512" y="830" text-anchor="middle" font-family="Inter, Helvetica Neue, Helvetica, Arial, sans-serif" font-size="170" font-weight="800" fill="#1B2230">P</text><text x="512" y="900" text-anchor="middle" font-family="Inter, Helvetica Neue, Helvetica, Arial, sans-serif" font-size="34" letter-spacing="6" fill="#1B2230">PROGRAMMING LANGUAGE</text></svg>

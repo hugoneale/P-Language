@@ -37,3 +37,6 @@ Rules that matter:
 9. Check with `p check file.p --json`; the answer names the line and a hint. Fix only that line and retry.
 
 Typical verifier messages and fixes: `unknown value 'x'` (declare it earlier / wrong scope), `'s' is a buf, an integer is needed here` (use `len s` or `ld8 s i`), `must end with ret or trap`, `too many live values` (reuse names, end blocks), `needs capability` (add `!cap`).
+
+10. Reuse: `macro N a b ... endmacro` + `expand N x y`; fallible functions return negative errno (-28 full, -22 invalid) and callers write `x = try call f a`; `uadd_chk/sadd_chk/...` trap on overflow; `dispatch NAME a:i64 -> i64 : f1 f2` replaces function pointers; `dassert` is dropped in release.
+11. Errors: run with `--report verbose --format ai` to get one JSON object with `code`, `file`, `line`, `source`, `fixes`, `values` (the operands of the failing statement), `stack`. `p explain CODE` explains any code; `p bundle FILE FN ARGS -o bug.json` makes a reproducible bug report. See docs/ERRORS.md.

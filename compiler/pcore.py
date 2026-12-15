@@ -40,6 +40,8 @@ class Sig:
     def __init__(self, name, params, ret, caps):
         self.name, self.params, self.ret, self.caps = name, params, ret, tuple(sorted(set(caps)))
         self.body = []
+        self.lines = []          # parser line number of each instruction (before preprocessing maps it to a file)
+        self.decls = []          # (slot, name, line) for diagnostics
 
 
 class Module:
@@ -184,6 +186,7 @@ def _parse(src):
             raise PError(f"line {n}: too many live values (max {MAXSLOT}); end a block or reuse a name")
         sym[name] = (nslots, ty)
         scopes[-1].append(name)
+        if cur is not None: cur.decls.append((nslots, name, n))
         nslots += need
         return nslots - need
 
@@ -213,7 +216,11 @@ def _parse(src):
             return sym[name][0]
         return declare(name, ty, n)
 
+    lastf, pn = None, 0
     for n, t in lines:
+        if lastf is not None:
+            while len(lastf.lines) < len(lastf.body): lastf.lines.append(pn)
+        lastf, pn = cur, n
         k = t[0]
         if k == 'import':
             continue
@@ -293,6 +300,8 @@ def _parse(src):
                 b.append(('set', target(t[0], 'i', n), o))
         else:
             raise PError(f"line {n}: cannot parse '{' '.join(t)}'")
+    if lastf is not None:
+        while len(lastf.lines) < len(lastf.body): lastf.lines.append(pn)
     return mod
 
 
@@ -640,7 +649,7 @@ class Buf:
         self.mem, self.off, self.n = mem, off, len(mem) - off if n is None else n
 
 
-def run_vm(mod, name, args, host=None, fuel=10_000_000, depth_limit=200):
+def run_vm(mod, name, args, host=None, fuel=10_000_000, depth_limit=200, hook=None):
     """Reference semantics. args: ints and Buf. host: {import name: python callable}."""
     host = host or {}
     state = {'fuel': fuel}
@@ -692,6 +701,7 @@ def run_vm(mod, name, args, host=None, fuel=10_000_000, depth_limit=200):
             ins = body[pc]
             k = ins[0]
             nxt = pc + 1
+            if hook: hook(fi, pc, ins, R, depth)
             if k == 'set':
                 R[ins[1]] = val(ins[2])
             elif k == 'alu':

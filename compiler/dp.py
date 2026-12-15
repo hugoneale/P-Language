@@ -3,7 +3,7 @@
 One source compiles to (a) a self-contained HTML page with real CSS and JavaScript, (b) a static SVG snapshot computed by dP's own
 layout engine, (c) a runtime for tests. Handlers can call P functions (compiled to JS for the browser, run on the P VM for snapshots).
 Grammar sketch (see docs/dP.md for the full reference):
-  :root { --bg: #0D1117; }                        theme variables, used as var(--bg)
+  :root { --bg: #F7F8FA; }                        theme variables, used as var(--bg)
   state count = 0                                 reactive state
   fn bump(n) { count += n }                       script functions (may call P functions)
   .btn { padding: 8 16; bg: var(--primary); }     CSS-like rules: tag, .class, #id, :hover, a b, a > b, @media (max-width: 600)
@@ -470,7 +470,7 @@ def place(b, x, y, w, h, out, prog):
 
 def to_svg(prog, rt, width=480, hover=None, pad=0):
     tree = rt.build()
-    root = build_boxes(tree, [], prog, width, dict(size=16.0, color=prog.vars.get('--fg', '#e6edf3')), hover)
+    root = build_boxes(tree, [], prog, width, dict(size=16.0, color=prog.vars.get('--fg', '#1B2230')), hover)
     root.st.setdefault('width', str(width))
     root.st['width'] = str(width)
     ow, oh = measure(root, width)
@@ -489,7 +489,7 @@ def to_svg(prog, rt, width=480, hover=None, pad=0):
         if n['tag'] == 'progress':
             mx = num(n['attrs'].get('max', 100), 100) or 1; v = max(0, min(1, num(n['attrs'].get('value', 0)) / mx))
             s.append(f'<rect x="{b.x:.1f}" y="{b.y:.1f}" width="{b.w:.1f}" height="{b.h:.1f}" rx="{rad}" fill="{fill or "#2b3340"}"/>')
-            s.append(f'<rect x="{b.x:.1f}" y="{b.y:.1f}" width="{b.w * v:.1f}" height="{b.h:.1f}" rx="{rad}" fill="{st.get("fill") or prog.vars.get("--primary", "#3DF2C8")}"/>'); continue
+            s.append(f'<rect x="{b.x:.1f}" y="{b.y:.1f}" width="{b.w * v:.1f}" height="{b.h:.1f}" rx="{rad}" fill="{st.get("fill") or prog.vars.get("--primary", "#FF7A1A")}"/>'); continue
         if fill or bc:
             s.append(f'<rect x="{b.x:.1f}" y="{b.y:.1f}" width="{b.w:.1f}" height="{b.h:.1f}" rx="{rad}" fill="{fill or "none"}"' + (f' stroke="{bc}" stroke-width="{bw}"' if bc else '') + (f' opacity="{op}"' if op != 1 else '') + '/>')
         if n['text'] is not None and n['tag'] in ('text', 'button', 'input'):
@@ -556,7 +556,7 @@ BASE_CSS = '''*{box-sizing:border-box}body{margin:0;font-family:Inter,system-ui,
 .dp-view,.dp-box,.dp-col,.dp-row,.dp-button,.dp-input,.dp-progress,.dp-spacer{display:flex}.dp-view,.dp-box,.dp-col{flex-direction:column}.dp-row{flex-direction:row}
 .dp-button{padding:8px 16px;background:#2b3340;color:#fff;border:0;border-radius:8px;justify-content:center;cursor:pointer;font:inherit}
 .dp-input{padding:8px 12px;border:1px solid #5b6675;border-radius:6px;width:160px;background:transparent;color:inherit;font:inherit}
-.dp-progress{height:8px;background:#2b3340;border-radius:4px;overflow:hidden}.dp-progress>i{display:block;background:var(--primary,#3DF2C8);height:100%}
+.dp-progress{height:8px;background:#2b3340;border-radius:4px;overflow:hidden}.dp-progress>i{display:block;background:var(--primary,#FF7A1A);height:100%}
 .dp-divider{height:1px;background:#2b3340}.dp-spacer{flex-grow:1}'''
 
 def sel_css(sel):

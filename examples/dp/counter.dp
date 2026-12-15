@@ -1,5 +1,5 @@
-// A counter, in dP. Colours come from the P brand: ink, mint, coral.
-:root { --bg: #0D1117; --fg: #E6EDF3; --primary: #3DF2C8; --secondary: #FF6B4A; --card: #161B22; }
+// A counter, in dP. Colours come from the P brand: paper, orange, slate.
+:root { --bg: #F7F8FA; --fg: #1B2230; --primary: #FF7A1A; --secondary: #1B2230; --card: #FFFFFF; }
 
 state count = 0
 state name = "world"

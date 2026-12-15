@@ -22,8 +22,13 @@ All functions are ordinary P, verified, bounds-checked, tested against Python on
 | | `crc32 s` | CRC-32 (IEEE), equals zlib |
 | | `adler32 s` | Adler-32, equals zlib |
 | `std.sort` | `sort_u64 a` | in-place unsigned sort of the u64 elements of `a` |
+| `std.arena` | `init a`, `alloc a n -> offset`, `used a`, `reset a` | bump allocator inside a buffer; returns a byte offset (take it with `slice a off n`), -28 when full |
+| `std.vec` | `init push pop get set find count cap` | fixed-capacity vector of i64; `push` returns 0 or -28; `pop`/`get` trap when empty or out of range |
+| `std.hashmap` | `init put get has count` | open addressing, i64 to i64, keeps load under 3/4, `put` returns 0 or -28; no deletion yet |
+| `std.ring` | `init push pop count cap` | byte ring buffer; `push` 0 or -28, `pop` byte or -1 |
+| `std.bitset` | `set clear test count` | bits in the words of a buffer; out-of-range traps |
 
 Usage is `call alias.name args`, for example `h = call hash.crc32 data`.
 
 ## Not in the library yet
-SHA-256 (it exists as a benchmark kernel in `examples/bench3.p`, not yet packaged), allocators, string formatting beyond decimal, time, I/O. I/O is by capability: the host provides `import log.print buf -> i64 !io.log` style functions; NeOS will provide the real ones.
+SHA-256 (it exists as a benchmark kernel in `examples/bench3.p`, not yet packaged), a heap (arenas and fixed containers replace it), string formatting beyond decimal, time, I/O. I/O is by capability: the host provides `import log.print buf -> i64 !io.log` style functions; NeOS will provide the real ones.

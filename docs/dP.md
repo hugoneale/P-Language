@@ -15,12 +15,12 @@ p dp app.p  -o app.html            # dP block embedded in a P file (between desi
 
 ## A complete example
 ```dp
-:root { --bg: #0D1117; --fg: #E6EDF3; --primary: #3DF2C8; --secondary: #FF6B4A; }
+:root { --bg: #F7F8FA; --fg: #1B2230; --primary: #FF7A1A; --secondary: #1B2230; }
 
 state count = 0
 fn bump(n) { count += n }
 
-.card  { bg: #161B22; radius: 16; padding: 20; gap: 12 }
+.card  { bg: #FFFFFF; radius: 16; padding: 20; gap: 12 }
 .title { size: 24; weight: 700; color: var(--primary) }
 .btn   { bg: var(--primary); color: var(--bg); padding: 10 20; radius: 10 }
 .btn:hover { opacity: 0.85 }

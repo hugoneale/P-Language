@@ -182,5 +182,63 @@ endfn
 ## Inlining
 `p build`/`p run` inline small straight-line integer functions (up to 14 instructions, no loops, no buffers) into their callers automatically. You never write `inline`.
 
+## Part 3: macros, error codes, checked arithmetic, dispatch (P6)
+
+**Macros** are textual, hygienic where it matters. `macro NAME params...` / `endmacro` defines, `expand NAME args...` uses. Parameters are replaced by the argument names; any `$word` that is not a parameter becomes a fresh local per expansion, so two expansions never collide. Macros may expand other macros (limit 20000 expansions). Errors inside an expansion point at the `expand` line.
+
+```p
+macro clampmax x hi
+  if gt $x hi
+    $x = hi
+  end
+endmacro
+fn cap100 a:i64 -> i64
+  v = a
+  expand clampmax v 100
+  ret v
+endfn
+;; expect cap100 7 => 7
+;; expect cap100 900 => 100
+```
+
+**Error codes with `try`.** The convention (used by `std.vec`, `std.hashmap`, `std.ring`, `std.arena`): a function that can fail returns a negative errno such as `-28` (ENOSPC) or `-22` (EINVAL). `x = try call f a b` calls and returns early with the same negative code; plain `try call f a` does it without keeping the value.
+
+```p
+const EINVAL -22
+fn step a:i64 -> i64
+  if lt a 0
+    ret EINVAL
+  end
+  r = add a 1
+  ret r
+endfn
+fn twice a:i64 -> i64
+  x = try call step a
+  y = try call step x
+  ret y
+endfn
+;; expect twice 5 => 7
+;; expect twice -3 => -22
+```
+
+**Checked arithmetic** traps on overflow instead of wrapping: `x = uadd_chk a b`, `usub_chk`, `umul_chk`, `sadd_chk`, `ssub_chk`.
+
+**dispatch** is a safe replacement for function pointers: `dispatch NAME PARAMS -> i64 : f1 f2 f3` makes `fn NAME sel:i64 PARAMS` that calls the `sel`-th function and traps if `sel` is out of range. The set of targets is fixed at compile time, so the verifier still sees every call.
+
+```p
+fn inc a:i64 -> i64
+  r = add a 1
+  ret r
+endfn
+fn dbl a:i64 -> i64
+  r = mul a 2
+  ret r
+endfn
+dispatch ops a:i64 -> i64 : inc dbl
+;; expect ops 1 10 => 20
+```
+
+**dassert** is `assert` in `dev` and `test` modes and disappears in `release` (`--mode release`). Use `assert` for contracts that must hold in production, `dassert` for expensive checks. **pragma report LEVEL** sets the default error-report level for the file (see ERRORS.md).
+
 ## Limits that remain (by design or not yet)
 No pointers, no heap, no globals, no function pointers, no varargs, no unions, no goto, no 128-bit or 32-bit scalar types, no SIMD, no threads. Strings are `buf`s. Memory is passed in, not allocated. These are what keep the verifier small enough to trust; `EVOLVING.md` says how each would be added.

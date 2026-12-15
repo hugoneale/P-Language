@@ -20,10 +20,10 @@ fn square_f64 x:i64 -> i64
 endfn
 
 design
-:root { --bg: #0D1117; --fg: #E6EDF3; --primary: #3DF2C8; --secondary: #FF6B4A; }
+:root { --bg: #F7F8FA; --fg: #1B2230; --primary: #FF7A1A; --secondary: #1B2230; }
 state n = 27
 state text = "hello"
-.card { padding: 16; gap: 10; bg: #161B22; radius: 14; width: 100% }
+.card { padding: 16; gap: 10; bg: #FFFFFF; radius: 14; width: 100% }
 .big { size: 28; weight: 700; color: var(--primary) }
 view {
   col.card {

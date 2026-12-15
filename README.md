@@ -33,7 +33,7 @@ Needs Python 3.11+. Optional: qemu-user + gcc-aarch64-linux-gnu (AArch64 tests),
 | **dP** | CSS-like rules, reactive state, JavaScript-like handlers, HTML or SVG output, can call P functions (compiled to JS) |
 | **ppm** | semver, lock file, sha256 pinning, capability gate at install, directory/HTTP/path/git sources |
 | **std** | mem, math, str, hash (crc32, adler32, fnv), sort |
-| **Docs** | `docs/` (AI prompt, playbook, guide, reference, dP, ppm, security, benchmarks, evolving the language) |
+| **Docs** | `docs/` (AI prompt, playbook, guide, reference, error and bug reporting modes `ERRORS.md`, honest gap analysis vs C/C++/C#/Java/Python/Rust `GAP-ANALYSIS.md`, dP, ppm, security, benchmarks, evolving the language) |
 
 ## The honest scorecard
 ![speed](graphics/benchmark.png)
@@ -51,6 +51,6 @@ P ties C on memory-bound loops and is 1.2x to 3.2x slower on calls and arithmeti
 ## Status and honesty
 Implemented and tested: everything above. Not implemented: pointers/heap/threads, RISC-V and wasm back ends, SIMD, a native (non-Python) toolchain, a proof of the verifier. Not measured: how often an LLM writes correct P first time (only token and diagnostic sizes are measured). The "string theory info block" idea was investigated and produced no testable compiler mapping, so it is not in the language. See `docs/NEOS.md` and `docs/EVOLVING.md` for the road to a kernel.
 
-Brand: three colours, Ink `#0D1117`, Mint `#3DF2C8`, Coral `#FF6B4A` (`brand/BRAND.md`).
+Brand: three colours, Paper `#F7F8FA` (background), Orange `#FF7A1A` (primary), Slate `#1B2230` (secondary and text); the mark is a faceted isometric P (`brand/BRAND.md`).
 
 Licence: MIT.

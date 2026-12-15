@@ -4,7 +4,7 @@ python3 tools/make_graphics.py"""
 import os, sys, json, html, re
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__))); G = os.path.join(ROOT, 'graphics')
 sys.path.insert(0, os.path.join(ROOT, 'compiler'))
-INK, MINT, CORAL, TEXT, CARD, GRID, GRAY = '#0D1117', '#3DF2C8', '#FF6B4A', '#E6EDF3', '#161B22', '#2b3340', '#5b6675'
+INK, MINT, CORAL, TEXT, CARD, GRID, GRAY = '#F7F8FA', '#FF7A1A', '#D9321E', '#1B2230', '#FFFFFF', '#E1E5EC', '#8A93A3'   # paper, orange (primary), red (shading colour, bad results), slate (secondary)
 FONT = 'Inter, system-ui, sans-serif'; MONO = 'ui-monospace, SFMono-Regular, Menlo, monospace'
 esc = html.escape
 def doc(w, h, body, title):
@@ -15,7 +15,8 @@ def T(x, y, s, size=16, fill=TEXT, w=400, anchor='start', mono=False, op=1):
 def R(x, y, w, h, fill, rx=6, stroke=None):
     return f'<rect x="{x:.1f}" y="{y:.1f}" width="{max(w, 0):.1f}" height="{h:.1f}" rx="{rx}" fill="{fill}"' + (f' stroke="{stroke}" stroke-width="2"' if stroke else '') + '/>'
 def head(title, sub, w=1200):
-    return T(48, 64, title, 34, MINT, 700) + T(48, 96, sub, 17, TEXT, 400, op=0.75) + f'<circle cx="{w - 60}" cy="56" r="10" fill="{CORAL}"/>'
+    import base64; mk = base64.b64encode(open(os.path.join(os.path.dirname(G), 'brand', 'p-mark.png'), 'rb').read()).decode()
+    return T(48, 64, title, 34, TEXT, 800) + T(48, 96, sub, 17, TEXT, 400, op=0.75) + f'<rect x="48" y="108" width="64" height="5" rx="2.5" fill="{MINT}"/><image x="{w - 100}" y="24" width="44" height="51" href="data:image/png;base64,{mk}"/>'
 def save(name, w, h, body, title):
     svg = doc(w, h, body, title); open(os.path.join(G, name + '.svg'), 'w').write(svg)
     import cairosvg; cairosvg.svg2png(bytestring=svg.encode(), write_to=os.path.join(G, name + '.png'), output_width=w * 2)
@@ -51,7 +52,7 @@ def classify(s):
     if s is None: return ('n/a', GRAY)
     if 'printed READ' in s: return ('silent garbage', CORAL)
     if 'SIGSEGV' in s: return ('crash (SIGSEGV)', CORAL)
-    if 'SIGILL' in s: return ('clean trap', MINT)
+    if 'SIGILL' in s: return ('clean trap', TEXT)
     if 'panick' in s or 'Exception' in s or 'Unhandled' in s or 'StackOverflow' in s or 'overflowed' in s or 'Stack overflow' in s or 'exit 101' in s or 'exit 1' in s: return ('exception / panic', MINT)
     return (s[:18], GRAY)
 def safety():
@@ -65,7 +66,7 @@ def safety():
         for j, (k, lab) in enumerate(cols):
             txt, col = classify(B[l].get(k)); x = x0 + j * 300
             body += R(x, y, 260, 36, col if col != GRAY else GRID, 10) + T(x + 130, y + 24, txt, 15, INK if col != GRAY else TEXT, 700, 'middle')
-    body += T(48, 500, 'Coral = undefined behaviour (data leaks, or the process dies uncontrolled). Mint = defined, catchable outcome.', 15, TEXT, 400, op=0.8)
+    body += T(48, 500, 'Red = undefined behaviour (data leaks, or the process dies uncontrolled). Orange = defined, catchable outcome; slate = the checked trap P gives.', 15, TEXT, 400, op=0.8)
     save('safety', W, H, body, 'Safety matrix')
 
 # ---------------------------------------------------------------- 3 tokens

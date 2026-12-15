@@ -62,19 +62,51 @@ def _layout(fields, n):
     return out, (off + mx - 1) // mx * mx, mx
 
 
+class Text(str):
+    """core-P text plus `origins`: for each output line (0-based), the (file, line, original text) it came from"""
+    origins = ()
+
+
+class Out(list):
+    def __init__(self, fname, src_lines):
+        super().__init__(); self.o, self.fname, self.cur, self.curtext = [], fname, 1, ''
+    def append(self, s):
+        super().append(s); self.o.append((self.fname, self.cur, self.curtext))
+    def __iadd__(self, xs):
+        for x in xs: self.append(x)
+        return self
+    def adopt(self, text):
+        for line, org in zip(text.splitlines(), text.origins):
+            super().append(line); self.o.append(org)
+
+
+CHK = ('uadd_chk', 'usub_chk', 'umul_chk', 'sadd_chk', 'ssub_chk')
+PRAGMAS = {}
+MODE = 'dev'   # dev | test | release; release removes `dassert` lines
+
 def expand(src, ctx, alias=None, fname='<input>'):
-    """returns core-P text"""
-    out, structs, tmpn = [], {}, 0
+    """returns core-P text (a Text carrying line origins)"""
+    structs, tmpn, macros = {}, 0, {}
+    out = Out(fname, src.splitlines())
     lines = src.splitlines()
+    meta = [(k + 1, l.strip()) for k, l in enumerate(lines)]
     i = 0
     sw = []
     while i < len(lines):
-        raw = lines[i]; i += 1; n = i
+        raw = lines[i]; i += 1; n, out.curtext = meta[i - 1]; out.cur = n
         s = _strip(raw)
         if not s:
             continue
         t = s.replace(',', ' ').split()
         k = t[0]
+        if k == 'pragma':
+            if len(t) >= 3 and t[1] == 'report': PRAGMAS['report'] = t[2]
+            elif len(t) >= 3 and t[1] == 'mode': PRAGMAS['mode'] = t[2]
+            else: raise PError(f"line {n}: unknown pragma (have: pragma report LEVEL, pragma mode MODE)")
+            continue
+        if k == 'dassert':
+            if MODE == 'release': continue
+            out.append('assert ' + ' '.join(t[1:])); continue
         if k == 'design':
             block = []
             while i < len(lines) and _strip(lines[i]) != 'enddesign':
@@ -82,7 +114,7 @@ def expand(src, ctx, alias=None, fname='<input>'):
             i += 1; ctx.designs.append('\n'.join(block)); continue
         if k == 'use':
             spec = t[1]; al = t[3] if len(t) >= 4 and t[2] == 'as' else spec.split('.')[-1]
-            out.append(load_module(spec, al, ctx)); continue
+            out.adopt(load_module(spec, al, ctx)); continue
         if k == 'struct':
             name, fields = t[1], []
             for f in t[2:]:
@@ -124,6 +156,51 @@ def expand(src, ctx, alias=None, fname='<input>'):
             if not data: raise PError(f"line {n}: empty table")
             out += gen_table(name, data)
             continue
+        if k == 'macro':
+            body = []
+            while i < len(lines) and _strip(lines[i]).split()[:1] != ['endmacro']:
+                body.append(lines[i]); i += 1
+                if i >= len(lines): raise PError(f"line {n}: macro {t[1]} has no 'endmacro'")
+            i += 1; macros[t[1]] = (t[2:], body); continue
+        if k == 'expand':
+            if t[1] not in macros: raise PError(f"line {n}: unknown macro '{t[1]}' (have: {', '.join(macros) or 'none'})")
+            ps, body = macros[t[1]]
+            if len(t) - 2 != len(ps): raise PError(f"line {n}: macro {t[1]} takes {len(ps)} arguments ({' '.join(ps)})")
+            tmpn += 1
+            if tmpn > 20000: raise PError(f"line {n}: macro expansion limit reached (recursive macro?)")
+            mp = dict(zip(ps, t[2:]))
+            def sub(m, mp=mp, uid=tmpn):
+                w = m.group(0)
+                return mp[w] if w in mp else (mp[w[1:]] if w[1:] in mp else f'_m{uid}_{w[1:]}')
+            exp = [re.sub(r'\$[A-Za-z_]\w*|(?<![\w.])[A-Za-z_]\w*(?![\w.])', lambda m: sub(m) if (m.group(0) in mp or m.group(0).startswith('$')) else m.group(0), b) for b in body]
+            lines[i:i] = exp; meta[i:i] = [(n, f'expand {" ".join(t[1:])}')] * len(exp); continue
+        if k == 'dispatch':   # dispatch NAME p:i64 ... -> i64 : f1 f2 f3   (safe indirect call: selector index, traps when out of range)
+            if ':' not in t: raise PError(f"line {n}: dispatch NAME PARAM:TYPE... [-> i64] : FN FN ...")
+            c = t.index(':'); head, fns = t[2:c], t[c + 1:]
+            names = [h.split(':')[0] for h in head if ':' in h and h != '->']
+            ret = '-> i64' in ' '.join(head)
+            sig = ' '.join(h for h in head)
+            out.append(f'fn {t[1]} sel:i64 {sig}')
+            for j, fn_ in enumerate(fns):
+                out.append(f'if eq sel {j}')
+                if ret: out.append(f'  _dr = call {fn_} {" ".join(names)}'); out.append('  ret _dr')
+                else: out.append(f'  call {fn_} {" ".join(names)}'); out.append('  ret')
+                out.append('end')
+            out.append('trap'); out.append('endfn'); continue
+        if len(t) >= 4 and t[1] == '=' and t[2] in CHK:
+            op, a, b = t[2], t[3], t[4] if len(t) > 4 else None
+            if b is None: raise PError(f"line {n}: {op} needs two operands")
+            x = t[0]
+            if op == 'uadd_chk': out += [f'_ck = add {a} {b}', f'if ult _ck {a}', 'trap', 'end']
+            elif op == 'usub_chk': out += [f'if ult {a} {b}', 'trap', 'end', f'_ck = sub {a} {b}']
+            elif op == 'umul_chk': out += [f'_ck = mul {a} {b}', f'if ne {a} 0', f'_cq = udiv _ck {a}', f'if ne _cq {b}', 'trap', 'end', 'end']
+            elif op == 'sadd_chk': out += [f'_ck = add {a} {b}', f'_c1 = xor {a} _ck', f'_c2 = xor {b} _ck', '_c1 = and _c1 _c2', 'if lt _c1 0', 'trap', 'end']
+            elif op == 'ssub_chk': out += [f'_ck = sub {a} {b}', f'_c1 = xor {a} {b}', f'_c2 = xor {a} _ck', '_c1 = and _c1 _c2', 'if lt _c1 0', 'trap', 'end']
+            out.append(f'{x} = _ck'); continue
+        if len(t) >= 4 and t[1] == '=' and t[2] == 'try':   # x = try call f a b : propagate negative error codes
+            out += [' '.join([t[0], '='] + t[3:]), f'if lt {t[0]} 0', f'ret {t[0]}', 'end']; continue
+        if k == 'try':
+            out += ['_try = ' + ' '.join(t[1:]), 'if lt _try 0', 'ret _try', 'end']; continue
         if k == 'switch':
             sw.append([t[1], 0, False]); continue
         if k == 'case':
@@ -143,7 +220,7 @@ def expand(src, ctx, alias=None, fname='<input>'):
             sname, fld = t[2].split('.'); o, w = structs[sname][fld]
             out += field_access(f'st{w*8} {t[1]}', None, o, w, t[3], sname, structs[sname], n, tmpn, val=t[4]); tmpn += 1; continue
         out.append(s)
-    text = '\n'.join(out) + '\n'
+    text = Text('\n'.join(out) + '\n'); text.origins = out.o
     return text
 
 
@@ -175,10 +252,14 @@ def gen_table(name, data):
     return out
 
 
+def _empty():
+    t = Text(''); t.origins = []; return t
+
+
 def load_module(spec, alias, ctx):
     path = find_module(spec, ctx)
     key = (os.path.realpath(path), alias)
-    if key in ctx.loaded: return ''
+    if key in ctx.loaded: return _empty()
     ctx.loaded[key] = True
     ctx.deps.append(path)
     sub = Ctx(os.path.dirname(path), ctx.search + [ctx.root, os.path.join(ctx.root, 'p_modules')]); sub.imports = ctx.imports
@@ -189,11 +270,12 @@ def load_module(spec, alias, ctx):
     # namespace: fn names and consts get alias__ / alias. prefixes, host imports stay global
     fns = set(re.findall(r'^\s*fn\s+(\S+)', text, re.M))
     consts = set(re.findall(r'^\s*const\s+(\S+)', text, re.M))
-    res = []
-    for line in text.splitlines():
+    res, ro = [], []
+    for line, org in zip(text.splitlines(), text.origins):
         body = line.split(';')[0]
         t = body.replace(',', ' ').split()
         if not t: continue
+        ro.append(org)
         if t[0] == 'import':
             res.append(body); continue
         new = []
@@ -203,7 +285,8 @@ def load_module(spec, alias, ctx):
             elif x in consts and not (t[0] == 'const' and j != 1 and False): x = f'{alias}.{x}' if not x.startswith(alias + '.') else x
             new.append(x)
         res.append(' '.join(new))
-    return '\n'.join(res)
+    r = Text('\n'.join(res) + ('\n' if res else '')); r.origins = ro
+    return r
 
 
 def rewrite_calls(text, aliases):
@@ -211,6 +294,7 @@ def rewrite_calls(text, aliases):
     out = []
     for line in text.splitlines():
         t = line.split(';')[0].replace(',', ' ').split()
+        if not t: out.append(line); continue
         for j, x in enumerate(t):
             if j > 0 and t[j - 1] == 'call' and '.' in x:
                 a, f = x.split('.', 1)
@@ -218,7 +302,8 @@ def rewrite_calls(text, aliases):
                     if f.startswith('_'): raise PError(f"'{x}' is private to module {a}")
                     t[j] = f'{a}__{f}'
         out.append(' '.join(t))
-    return '\n'.join(out) + '\n'
+    r = Text('\n'.join(out) + '\n'); r.origins = text.origins
+    return r
 
 
 def preprocess(src, root='.', search=(), path='<input>'):
@@ -228,12 +313,13 @@ def preprocess(src, root='.', search=(), path='<input>'):
     aliases = {m.group(1) for m in re.finditer(r'^\s*([A-Za-z_]\w*)__', text, re.M)} | {k[1] for k in ctx.loaded}
     text = rewrite_calls(text, aliases)
     # hoist imports so they precede functions, drop duplicates
-    imps, rest, seen = [], [], set()
-    for line in text.splitlines():
+    imps, rest, seen, io, ro = [], [], set(), [], []
+    for line, org in zip(text.splitlines(), text.origins):
         if line.startswith('import '):
-            if line not in seen: seen.add(line); imps.append(line)
-        else: rest.append(line)
-    return '\n'.join(imps + rest) + '\n', ctx.designs, ctx.deps
+            if line not in seen: seen.add(line); imps.append(line); io.append(org)
+        else: rest.append(line); ro.append(org)
+    r = Text('\n'.join(imps + rest) + '\n'); r.origins = io + ro
+    return r, ctx.designs, ctx.deps
 
 
 def shake(mod, keep_prefix_free=True):
