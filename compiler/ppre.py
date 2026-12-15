@@ -324,7 +324,9 @@ def preprocess(src, root='.', search=(), path='<input>'):
 
 def shake(mod, keep_prefix_free=True):
     """drop functions only reachable via module aliases (name contains '__') and never called"""
-    reach, todo = set(), [i for i, f in enumerate(mod.funcs) if '__' not in f.name]
+    reach, todo = set(), [i for i, f in enumerate(mod.funcs) if '__' not in f.name or f.name == '__task']
+    for S in getattr(mod, 'sigs', []):
+        todo += S.members                       # anything that may be reached through a function handle stays
     while todo:
         x = todo.pop()
         if x in reach: continue
@@ -336,4 +338,6 @@ def shake(mod, keep_prefix_free=True):
     mod.funcs = [mod.funcs[i] for i in sorted(reach)]
     for f in mod.funcs:
         f.body = [(i[0], remap[i[1]], *i[2:]) if i[0] == 'call' else i for i in f.body]
+    for S in getattr(mod, 'sigs', []):
+        S.members = [remap[m] for m in S.members]
     return mod

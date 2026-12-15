@@ -2,7 +2,7 @@
 
 Registers: params arrive in x0-x5. All 24 slots get a register (x0-x7, x9-x15 caller-saved; x19-x28 callee-saved), so
 there is no spilling. x16/x17 are scratch. Return value in x0. Traps are `brk #0`, one per function.
-Not yet supported: host calls (imports), floating point. Everything else matches x86-64.
+Not yet supported: host calls (imports) and port I/O (x86 only; use mmio). Atomics use ARMv8.1 LSE instructions.
 """
 import struct
 from pcore import PError, s64
@@ -25,6 +25,7 @@ class Gen:
         self.stack_limit = stack_limit
         self.w = []                       # instruction words
         self.labels, self.fix, self.callfix = {}, [], []
+        self.regfix, self.tabfix, self.rtfix = [], [], []
         self.n = 0
         self.TRAP, self.EPI = self.lab(), self.lab()
 
@@ -123,6 +124,133 @@ class Gen:
             self.e(0xD2E00000 | (0x7FF8 << 5) | T0); self.e(0x9E670000 | (T0 << 5))   # movz x16,#0x7ff8,lsl 48 ; fmov d0,x16
         self.e(0x9E660000 | D)                                                # fmov D, d0
 
+    def f32alu(self, op, D, a, b):
+        ra = self.val(a, T0)
+        if op == 'ftof32':
+            self.e(0x9E670000 | (ra << 5))                                    # fmov d0, ra
+            self.e(0x1E624000)                                                # fcvt s0, d0
+        else:
+            self.e(0x1E270000 | (ra << 5))                                    # fmov s0, wa
+        if op == 'f32tof':
+            self.e(0x1E22C000)                                                # fcvt d0, s0
+            self.e(0x1E602000); self.e(0x54000000 | (3 << 5) | 7)             # fcmp d0,d0 ; b.vc +3
+            self.e(0xD2E00000 | (0x7FF8 << 5) | T0); self.e(0x9E670000 | (T0 << 5))
+            self.e(0x9E660000 | D); return
+        if op == 'f32sqrt':
+            self.e(0x1E21C000)                                                # fsqrt s0, s0
+        elif op != 'ftof32':
+            rb = self.val(b, T1)
+            self.e(0x1E270000 | (rb << 5) | 1)                                # fmov s1, wb
+            self.e({'f32add': 0x1E202800, 'f32sub': 0x1E203800, 'f32mul': 0x1E200800, 'f32div': 0x1E201800}[op] | (1 << 16))
+        self.e(0x1E202000); self.e(0x54000000 | (3 << 5) | 7)                 # fcmp s0,s0 ; b.vc +3
+        self.e(0x52A00000 | (0x7FC0 << 5) | T0); self.e(0x1E270000 | (T0 << 5))   # canonical f32 NaN
+        self.e(0x1E260000 | D)                                                # fmov wD, s0 (zero-extends)
+
+    # ---- P7
+    def lit64(self, rd):
+        """ldr rd, =<patched 64-bit value>: returns the word index of the literal"""
+        self.e(0x58000040 | rd); self.e(0x14000003); self.e(0); self.e(0)
+        return len(self.w) - 2
+
+    def save_live(self, idx):
+        saved = sorted(s_ for s_ in self.live[idx] if self.home.get(s_) in CALLER and s_ in self.saves[idx])
+        for s_ in saved:
+            self.e(0xF81F0FE0 | self.R(s_))
+        return saved
+
+    def restore_and_result(self, saved, d):
+        self.mov(T0, 0)
+        for s_ in reversed(saved):
+            self.e(0xF84107E0 | self.R(s_))
+        if d is not None:
+            self.mov(self.R(d), T0)
+
+    def move_args(self, flat, regs=None):
+        regs = regs or list(range(len(flat)))
+        pend = [(regs[j], s_) for j, s_ in enumerate(flat) if not (s_[0] == 'r' and s_[1] == regs[j])]
+        while pend:
+            srcs = {s_[1] for _, s_ in pend if s_[0] == 'r'}
+            for n, (j, s_) in enumerate(pend):
+                if j not in srcs:
+                    if s_[0] == 'r': self.mov(j, s_[1])
+                    else: self.mov_imm(j, s_[1])
+                    pend.pop(n); break
+            else:
+                j = pend[0][0]
+                self.mov(T0, j)
+                pend = [(jj, ('r', T0) if (ss[0] == 'r' and ss[1] == j) else ss) for jj, ss in pend]
+
+    def flat(self, args, params):
+        out = []
+        for o, ty in zip(args, params):
+            if ty == 'b': out += [('r', self.R(o[1])), ('r', self.R(o[1] + 1))]
+            elif o[0] == 'i': out.append(('i', o[1]))
+            else: out.append(('r', self.R(o[1])))
+        return out
+
+    def p7(self, ins, idx):
+        k = ins[0]
+        if k == 'region':
+            _, d, ri = ins
+            self.regfix.append((self.lit64(self.R(d)), ri))
+            self.mov_imm(self.R(d + 1), self.mod.regions[ri].size)
+        elif k == 'icall':
+            _, si, d, h, args = ins
+            self.load(T0, h)
+            self.mov_imm(T1, len(self.mod.sigs[si].members))
+            self.e(0xEB000000 | (T1 << 16) | (T0 << 5) | XZR)                # cmp x16, x17
+            self.bcc('uge', self.TRAP)
+            self.tabfix.append((len(self.w), si)); self.e(0x10000000 | T1)    # adr x17, table
+            self.e(0xB8A07800 | (T0 << 16) | (T1 << 5) | T0)                  # ldrsw x16, [x17, x16, lsl #2]
+            self.e(0x8B000000 | (T0 << 16) | (T1 << 5) | T1)                  # add x17, x17, x16
+            saved = self.save_live(idx)
+            self.move_args(self.flat(args, self.mod.sigs[si].params))
+            self.e(0xD63F0220)                                                # blr x17
+            self.restore_and_result(saved, d)
+        elif k == 'atom':
+            _, op, d, bs, ix, a_, c_ = ins
+            ri = self.bounds(bs, ix, 8)
+            self.e(0x8B000000 | (ri << 16) | (3 << 10) | (self.R(bs) << 5) | T0)   # x16 = base + ix*8
+            self.e(0xF240081F | (T0 << 5))                                    # tst x16, #7
+            self.bcc('ne', self.TRAP)
+            if op == 'aload':
+                self.e(0xC8DFFC00 | (T0 << 5) | self.R(d))                    # ldar
+            elif op == 'astore':
+                self.e(0xC89FFC00 | (T0 << 5) | self.val(a_, T1))             # stlr
+            elif op in ('aadd', 'axchg'):
+                rv = self.val(a_, T1)
+                self.e((0xF8E00000 if op == 'aadd' else 0xF8E08000) | (rv << 16) | (T0 << 5) | 8)   # ldaddal / swpal rv, x8
+                self.mov(self.R(d), 8)
+            else:
+                self.load(8, a_)
+                rn = self.val(c_, T1)
+                self.e(0xC8E0FC00 | (8 << 16) | (T0 << 5) | rn)              # casal x8, rn, [x16]
+                self.mov(self.R(d), 8)
+        elif k == 'io':
+            raise PError("port I/O exists only on x86; on AArch64 use an mmio region")
+        elif k == 'sys':
+            _, op, d = ins
+            if op == 'rdtsc': self.e(0xD53BE040 | self.R(d))                  # mrs xD, cntvct_el0
+            else: self.e({'pause': 0xD503203F, 'fence': 0xD5033BBF, 'cli': 0xD50342DF, 'sti': 0xD50342FF, 'hlt': 0xD503207F}[op])
+        elif k == 'scall':
+            _, d, args = ins
+            self.load(8, args[0])
+            saved = self.save_live(idx)
+            self.move_args(self.flat(args[1:], ['i'] * (len(args) - 1)))
+            self.e(0xD4000001)                                                # svc #0
+            self.restore_and_result(saved, d)
+        elif k == 'vec':
+            _, op, d, bufs, x = ins
+            saved = self.save_live(idx)
+            fl = []
+            for b_ in bufs: fl += [('r', self.R(b_)), ('r', self.R(b_ + 1))]
+            if x is not None: fl += self.flat([x], ['i'])
+            self.move_args(fl)
+            self.rtfix.append((len(self.w), op)); self.e(0x94000000)          # bl helper
+            self.restore_and_result(saved, d)
+            if d is None:
+                self.fix.append((len(self.w), self.TRAP, 'z')); self.e(0xB5000000 | T0)   # cbnz x16, trap
+
     def alu(self, op, d, a, b):
         D = self.R(d)
         key = {'and': 'and_', 'or': 'or_'}.get(op, op)
@@ -130,6 +258,8 @@ class Gen:
             return self.divop(op, D, a, b)
         if op in ('fadd', 'fsub', 'fmul', 'fdiv', 'fsqrt', 'itof', 'ftoi', 'feq', 'flt', 'fle'):
             return self.falu(op, D, a, b)
+        if op in ('f32add', 'f32sub', 'f32mul', 'f32div', 'f32sqrt', 'ftof32', 'f32tof'):
+            return self.f32alu(op, D, a, b)
         if op in ('bswap32', 'bswap64'):
             ra = self.val(a, T0)
             self.e((0x5AC00800 if op == 'bswap32' else 0xDAC00C00) | (ra << 5) | D); return
@@ -252,7 +382,7 @@ class Gen:
                 weight[sl] = weight.get(sl, 0) + 10 ** min(depth, 4)
         slots = set(weight) | set(range(nparam))
         self.home = {i: i for i in range(nparam)}
-        has_call = any(i[0] in ('call', 'callh') for i in body)
+        has_call = any(i[0] in ('call', 'callh', 'icall', 'scall', 'vec') for i in body)
         free = [r for r in CALLER + CALLEE if r not in self.home.values()]
         free.sort(key=(lambda r: r in CALLER) if has_call else (lambda r: r not in CALLER))
         for sl in sorted((s for s in slots if s >= nparam), key=lambda s: (-weight.get(s, 0), s)):
@@ -263,7 +393,7 @@ class Gen:
         f, body = self.f, self.f.body
         self.saves, self.nochk = analyse(self.mod, f)
         self.allocate()
-        blocks, has_call = [], any(i[0] == 'call' for i in body)
+        blocks, has_call = [], any(i[0] in ('call', 'icall', 'vec') for i in body)
         for i, ins in enumerate(body):
             k = ins[0]
             if k == 'set':
@@ -301,6 +431,8 @@ class Gen:
                 self.call(ins, i)
             elif k == 'callh':
                 raise PError("host calls are not supported by the AArch64 backend yet")
+            elif k in ('region', 'icall', 'atom', 'io', 'sys', 'scall', 'vec'):
+                self.p7(ins, i)
             elif k == 'loop':
                 top, end = self.lab(), self.lab(); self.bind(top); blocks.append(['loop', top, end])
             elif k == 'if':
@@ -353,6 +485,9 @@ class Gen:
             tgt = len(pro) + self.labels[self.TRAP]
             pro[here] |= ((tgt - here) & 0x7FFFF) << 5
         self.callfix = [(at + len(pro), t) for at, t in self.callfix]
+        self.regfix = [(at + len(pro), t) for at, t in self.regfix]
+        self.tabfix = [(at + len(pro), t) for at, t in self.tabfix]
+        self.rtfix = [(at + len(pro), t) for at, t in self.rtfix]
         return pro + self.w
 
 
@@ -364,8 +499,24 @@ def compile_module(mod, info, stack_limit=0):
         ws = g.gen()
         offs.append(len(words)); gens.append((g, len(words)))
         words += ws
+    tables = {}
+    for si, S in enumerate(getattr(mod, 'sigs', [])):
+        tables[si] = len(words)
+        words += [((offs[m] - tables[si]) * 4) & 0xFFFFFFFF for m in S.members]
+    rt_base = rt_offs = None
+    if any(g.rtfix for g, _ in gens):
+        import prt
+        blob, rt_offs = prt.blob('aarch64')
+        rt_base = len(words)
+        words += list(struct.unpack(f'<{len(blob) // 4}I', blob))
     for g, base in gens:
         for at, t in g.callfix:
             words[base + at] = 0x94000000 | ((offs[t] - (base + at)) & 0x3FFFFFF)
+        for at, si in g.tabfix:                                    # adr: byte offset, immlo bits 29-30, immhi bits 5-23
+            off = (tables[si] - (base + at)) * 4
+            words[base + at] |= ((off & 3) << 29) | (((off >> 2) & 0x7FFFF) << 5)
+        for at, op in g.rtfix:
+            words[base + at] = 0x94000000 | ((rt_base + rt_offs[op] // 4 - (base + at)) & 0x3FFFFFF)
     compile_module.patches = [4 * (base + g.limit_at) for g, base in gens if g.limit_at is not None]
+    compile_module.regions = [(4 * (base + at), ri) for g, base in gens for at, ri in g.regfix]
     return struct.pack(f'<{len(words)}I', *words), {f.name: 4 * o for f, o in zip(mod.funcs, offs)}

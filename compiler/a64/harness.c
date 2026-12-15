@@ -1,4 +1,4 @@
-/* AArch64 test harness: harness CODE.bin OFFSET arg...   args: integer, or @HEX for a byte buffer (passed as ptr,len). */
+/* AArch64 and RISC-V test harness: harness CODE.bin OFFSET arg...   args: integer, or @HEX for a byte buffer (passed as ptr,len). */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -16,6 +16,13 @@ int main(int argc,char**argv){
   while(pp&&*pp){long off=strtol(pp,&pp,10);uint32_t*w=(uint32_t*)(code+off);
     w[0]=0xD2800000|((lim&0xFFFF)<<5)|16;for(int h=1;h<4;h++)w[h]=0xF2800000|(h<<21)|(((lim>>(16*h))&0xFFFF)<<5)|16;
     if(*pp==',')pp++;}
+  /* stack-limit literals (RISC-V): PITH_LIT="off,..." -> 8-byte limit written at code+off */
+  char*lp=getenv("PITH_LIT");
+  while(lp&&*lp){long off=strtol(lp,&lp,10);memcpy(code+off,&lim,8);if(*lp==',')lp++;}
+  /* regions: PITH_REGIONS="off:size,..." -> zeroed memory, its address written at code+off */
+  char*rp=getenv("PITH_REGIONS");
+  while(rp&&*rp){long off=strtol(rp,&rp,10);rp++;long n=strtol(rp,&rp,10);void*m=0;if(posix_memalign(&m,64,n?n:1))return 3;memset(m,0,n);
+    memcpy(code+off,&m,8);if(*rp==',')rp++;}
   __builtin___clear_cache((char*)code,(char*)code+sz);
   uint64_t a[6]={0};int na=0;uint8_t*bufs[6];size_t blen[6];int nb=0;int bidx[6];
   for(int i=3;i<argc;i++){
