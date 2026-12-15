@@ -1,7 +1,7 @@
-# P user guide
+# P-Type user guide
 
 ## 1. Install
-P is a Python reference toolchain today (`v4/`): `python3 bin/p`. Native x86-64 runs on Linux; AArch64 output runs under QEMU or on ARM hardware; the VM runs anywhere Python does.
+P-Type is a Python reference toolchain today (`v4/`): `python3 bin/p`. Native x86-64 runs on Linux; AArch64 output runs under QEMU or on ARM hardware; the VM runs anywhere Python does.
 
 ## 2. Hello, compute
 ```p
@@ -28,7 +28,7 @@ Buffers on the command line: `s:text` or `hex:00ff10`.
 Verification is the only gate. A binary is re-verified by whoever loads it, so you do not have to trust the compiler or the sender.
 
 ## 4. Data in and out
-P has no allocation. The host passes buffers; functions read and write them.
+P-Type has no allocation. The host passes buffers; functions read and write them.
 
 ```p
 fn fill_ramp out:buf
@@ -51,7 +51,7 @@ endfn
 ```
 Return several results by writing them into a buf (`st64 out 0 a`, `st64 out 1 b`).
 
-## 5. Calling P from Rust or C (native)
+## 5. Calling P-Type from Rust or C (native)
 Parameters arrive in the System V registers: `i64` in one register, `buf` in two (pointer, length). A function `fn f s:buf n:i64 -> i64` is `extern "C" fn(*const u8, usize, i64) -> i64`. Load the code into executable memory (`mmap` with PROT_EXEC), patch each function's stack limit (see `compile_module.patches`), and call. On AArch64 the same holds with `x0..x5`.
 
 ## 6. Host functions and capabilities

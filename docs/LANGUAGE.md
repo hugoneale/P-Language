@@ -1,4 +1,4 @@
-# P 4 language reference
+# P-Type 4 language reference
 
 ## Program structure
 A module is a list of top-level items in any order: `const`, `import`, `fn ... endfn`. `;` starts a comment. Commas count as spaces.
@@ -84,11 +84,11 @@ Out-of-bounds access, bad slice, divide by zero, `assert`, `trap`, and stack exh
 ## Binary form (PTH1)
 `encode(mod)` / `decode(bytes)`. Instructions are 1-4 bytes; blocks have no jump offsets; calls name function indices. `decode` plus `verify` accept hostile input: anything else raises `PError`.
 
-## What P does not have (yet)
+## What P-Type does not have (yet)
 Floating point, globals, a heap, function pointers, structs (use buf layouts), strings (use buf), threads, atomics, generics. Sixth-slot and larger parameter lists: pass a buf holding the data.
 
 ---
-# Part 2: everything added in P 5
+# Part 2: everything added in P-Type 5
 
 ## Floating point (f64)
 There is still only one scalar type. An `f64` is the 64-bit pattern of an IEEE double kept in an `i64` slot, so floats need no new type, no new calling convention and no new verifier rules. Float literals (`2.5`, `1e-3`, `3.0f`) assemble to those bits.
@@ -177,7 +177,7 @@ endfn
 `use a.b` looks in `p_modules/a/b.p`, then `./a/b.p`, then `std/`. A single name `use util` finds `./util.p` or `p_modules/util/lib.p`. Names in a module are reached as `alias.name`, constants as `alias.NAME`; names starting with `_` are private and refused from outside. Functions that are never reached from your own code are **tree-shaken** out of the build.
 
 ## design blocks
-`design ... enddesign` embeds dP (the design language) in a `.p` file. See `dP.md`. The block is not part of the P program; `p dp file.p` renders it, and the block can call the P functions in the same file.
+`design ... enddesign` embeds dP (the design language) in a `.p` file. See `dP.md`. The block is not part of the P-Type program; `p dp file.p` renders it, and the block can call the P-Type functions in the same file.
 
 ## Inlining
 `p build`/`p run` inline small straight-line integer functions (up to 14 instructions, no loops, no buffers) into their callers automatically. You never write `inline`.
@@ -241,4 +241,99 @@ dispatch ops a:i64 -> i64 : inc dbl
 **dassert** is `assert` in `dev` and `test` modes and disappears in `release` (`--mode release`). Use `assert` for contracts that must hold in production, `dassert` for expensive checks. **pragma report LEVEL** sets the default error-report level for the file (see ERRORS.md).
 
 ## Limits that remain (by design or not yet)
-No pointers, no heap, no globals, no function pointers, no varargs, no unions, no goto, no 128-bit or 32-bit scalar types, no SIMD, no threads. Strings are `buf`s. Memory is passed in, not allocated. These are what keep the verifier small enough to trust; `EVOLVING.md` says how each would be added.
+No raw pointers, no general heap (use `static` regions plus `std.arena`/`std.vec`), no varargs, no unions, no goto, no 128-bit scalars, no SIMD values in slots (bulk vector ops instead). Strings are `buf`s. Globals, hardware access, atomics, threads, small types, f32, SIMD and function pointers arrived in P7: see Part 4.
+
+# Part 4: systems features (P7)
+Everything below runs on the reference VM, x86-64 (native), AArch64 and RISC-V (under QEMU), and `tests/test_p7.py` checks that all four give the same answer, the same buffer contents and the same traps.
+
+## Global state: `static`
+```p
+static COUNTERS 64                 ; 64 zeroed bytes owned by the program, alive for as long as it is loaded
+fn bump n:i64 -> i64
+  g = static COUNTERS              ; a buf over the region: every access is bounds-checked like any buf
+  v = ld64 g 0
+  v = add v n
+  st64 g 0 v
+  ret v
+endfn
+```
+A region is just a buf with a fixed address, so globals add no new kind of pointer and no new verifier rule beyond "the region exists". The loader places each region (native code carries an 8-byte address slot per use that the loader fills).
+
+## Direct hardware access (needs `!hw`)
+| form | meaning |
+|---|---|
+| `mmio NAME BASE SIZE` (top level) then `u = mmio NAME` | a buf over device memory at a fixed physical address; using it needs `!hw` |
+| `x = inb P`, `inw`, `inl`; `outb P V`, `outw`, `outl` | x86 port I/O (the other targets have no ports: use mmio) |
+| `x = rdtsc` | cycle/time counter (`rdtsc`, `cntvct_el0`, `rdtime`) |
+| `cli` `sti` `hlt` | interrupts off/on, wait for interrupt (kernel mode only) |
+| `pause` `fence` | spin-wait hint; full memory barrier (no capability needed) |
+| `r = syscall NR A B ...` | a raw system call with up to 6 arguments; needs `!os` |
+A function without `!hw` cannot touch a device, and because a caller must hold every capability of its callees, neither can anything that calls it. In user mode `cli`/`hlt` fault; that is the CPU's rule, not P-Type's.
+
+## Atomics
+`x = aload B I`, `astore B I V`, `x = aadd B I V` (returns the old value), `x = axchg B I V`, `x = acas B I EXPECTED NEW` (returns the old value; it stored NEW if old = EXPECTED). All are 64-bit, sequentially consistent, use an element index (I counts 8-byte words), are bounds-checked, and **trap if the address is not 8-byte aligned**. Lowering: x86 `lock xadd`/`xchg`/`lock cmpxchg`; AArch64 LSE `ldaddal`/`swpal`/`casal` with `ldar`/`stlr` (ARMv8.1 or later); RISC-V `amoadd.d.aqrl`/`amoswap`/`amoor` and an `lr.d`/`sc.d` loop.
+
+## Threads (needs `!thread`)
+```p
+fn worker id:i64 s:buf -> i64        ; a task: (i64, buf) -> i64
+  for i 0 1000
+    x = aadd s 0 1
+  end
+  ret id
+endfn
+fn par s:buf -> i64 !thread
+  h = fnref task worker
+  t1 = spawn h 1 s
+  t2 = spawn h 2 s
+  a = join t1
+  b = join t2
+  r = add a b
+  ret r
+endfn
+```
+`spawn H ARG BUF` starts a real OS thread running the task behind handle H; `join` waits and returns its result. Spawning needs `!thread` plus every capability the task table can reach. Memory safety holds under races: a buf's pointer and length are immutable values, so a data race can give a wrong number but never an out-of-bounds access. Rules: every thread is joined before the call that started the program returns (structured concurrency, enforced by the runtime); joining an unknown or already joined thread traps; a trap in any thread stops the program.
+The runtime is `compiler/rt/x86_64_task.asm`: raw `clone`/`futex`/`mmap` system calls, no libc. Each P-Type stack is a 1 MiB block aligned to 1 MiB, so the overflow check needs no thread-local storage. On the VM threads run to completion at `spawn` (a valid serialisation). Native threads are x86-64 only for now.
+
+## Smaller number types
+Parameters, locals and returns can be `u8 u16 u32 i8 i16 i32`. A small value always holds its canonical 64-bit form and is re-normalised after every assignment, so arithmetic wraps exactly like C's `uint8_t`/`int16_t`:
+```p
+fn wrap8 a:u8 b:u8 -> u8
+  c:u8 = add a b          ; 200 + 100 = 44
+  ret c
+endfn
+```
+Explicit conversions: `sext8/16/32`, `zext8/16/32`; 32-bit wrapping arithmetic: `add32 sub32 mul32 shl32 shr32 sar32`.
+**f32**: `f32add f32sub f32mul f32div f32sqrt` work on the low 32 bits of a slot (results zero-extended), `ftof32` and `f32tof` convert, literals look like `1.5f32`. Every NaN is the canonical `0x7FC00000`, so results are identical on every target. `f32` is accepted as a documenting type name (the slot holds the bits).
+
+## SIMD: bulk vector operations
+Whole-buffer operations, checked once, then run with SIMD:
+| op | meaning |
+|---|---|
+| `vadd8 D A B` (`16 32 64`), `vsub8 ...`, `vand` `vor` `vxor`, `vminu8` `vmaxu8` | D[i] = A[i] op B[i] per element |
+| `vcopy D A`, `vfill8 D V` | copy, fill with a byte |
+| `x = vsum8 A`, `x = veq A B`, `x = vfind8 A V` | sum of bytes; 1 if equal; index of the first byte V (or len) |
+They **trap** if lengths differ, if the length is not a multiple of the element size, or if a source **partially** overlaps the destination (an exact overlap, `vadd8 d d b`, is fine). So there is no aliasing surprise and no undefined case. x86-64 runs them with SSE2 (`compiler/rt/x86_64.asm`); AArch64 and RISC-V use scalar assembly loops for now (NEON and RVV are next). Per-element SIMD values (vector registers in slots) are not in the language yet.
+
+## Function pointers
+```p
+sig unop i64 -> i64
+fn inc x:i64 -> i64
+  r = add x 1
+  ret r
+endfn
+fn apply h:i64 x:i64 -> i64
+  r = icall unop h x          ; traps unless h names a function of type unop
+  ret r
+endfn
+fn pick -> i64
+  h = fnref unop inc          ; a handle: an index into the unop table
+  ret h
+endfn
+```
+A handle is a plain integer, so it can be stored in buffers (vtables, callbacks, driver ops) and passed to threads. The verifier checks that every function in a table has the table's type, and that a caller of `icall` holds every capability any member needs. At run time a handle out of range traps. A forged handle can therefore only reach another function of the same type that was explicitly put in the table: the guarantee of control-flow integrity, by construction.
+
+## RISC-V
+`p build FILE --target riscv64 -o out.bin` produces RV64GC machine code (`compiler/prv64.py`): all 24 values live in registers, A-extension atomics, D/F floating point, the same traps (`ebreak`). It passes the same differential tests as the other backends, including 75 random programs.
+
+## Binary format
+Programs that use any of this are written as **PTH2** (PTH1 plus a region table and function-pointer tables, and new opcodes); PTH1 files still load. The decoder and verifier reject corrupt input (tested with 400 corrupted binaries).

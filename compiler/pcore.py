@@ -16,10 +16,27 @@ CCS = ['eq', 'ne', 'lt', 'le', 'gt', 'ge', 'ult', 'ule', 'ugt', 'uge']
 INVCC = dict(eq='ne', ne='eq', lt='ge', ge='lt', gt='le', le='gt', ult='uge', uge='ult', ule='ugt', ugt='ule')
 ALUS = ['add', 'sub', 'mul', 'and', 'or', 'xor', 'shl', 'shr', 'sar', 'div', 'rem', 'udiv', 'urem',
         'rotl', 'rotr', 'rotl32', 'rotr32', 'bswap32', 'bswap64', 'popcnt',
-        'fadd', 'fsub', 'fmul', 'fdiv', 'fsqrt', 'itof', 'ftoi', 'feq', 'flt', 'fle']
-UNARY = ('bswap32', 'bswap64', 'popcnt', 'fsqrt', 'itof', 'ftoi')
+        'fadd', 'fsub', 'fmul', 'fdiv', 'fsqrt', 'itof', 'ftoi', 'feq', 'flt', 'fle',
+        # P7: f32 arithmetic on the low 32 bits of a slot (result zero-extended), and conversions
+        'f32add', 'f32sub', 'f32mul', 'f32div', 'f32sqrt', 'ftof32', 'f32tof']
+NALU1 = 30                       # ALU ops 0..29 use opcodes 0x10.. (PTH1); the rest use 0x80.. (PTH2)
+UNARY = ('bswap32', 'bswap64', 'popcnt', 'fsqrt', 'itof', 'ftoi', 'f32sqrt', 'ftof32', 'f32tof')
 FLOAT_OPS = ('fadd', 'fsub', 'fmul', 'fdiv', 'fsqrt', 'itof', 'ftoi', 'feq', 'flt', 'fle')
+F32_OPS = ('f32add', 'f32sub', 'f32mul', 'f32div', 'f32sqrt', 'ftof32', 'f32tof')
 WIDTHS = [8, 16, 32, 64]
+# ---- P7 extensions
+ATOMS = ['aload', 'astore', 'aadd', 'axchg', 'acas']          # 64-bit, sequentially consistent, element index, aligned
+ATOM_ARGS = dict(aload=0, astore=1, aadd=1, axchg=1, acas=2)  # extra integer operands
+IOS = ['inb', 'inw', 'inl', 'outb', 'outw', 'outl']           # x86 port I/O, needs !hw
+SYSOPS = ['rdtsc', 'pause', 'fence', 'cli', 'sti', 'hlt']     # rdtsc/cli/sti/hlt need !hw
+SYS_HW = ('rdtsc', 'cli', 'sti', 'hlt')
+# bulk vector ops over whole bufs: (number of buf operands, takes an integer operand, returns a value, element bytes)
+VECS = {'vadd8': (3, 0, 0, 1), 'vadd16': (3, 0, 0, 2), 'vadd32': (3, 0, 0, 4), 'vadd64': (3, 0, 0, 8),
+        'vsub8': (3, 0, 0, 1), 'vsub16': (3, 0, 0, 2), 'vsub32': (3, 0, 0, 4), 'vsub64': (3, 0, 0, 8),
+        'vand': (3, 0, 0, 1), 'vor': (3, 0, 0, 1), 'vxor': (3, 0, 0, 1), 'vminu8': (3, 0, 0, 1), 'vmaxu8': (3, 0, 0, 1),
+        'vcopy': (2, 0, 0, 1), 'vfill8': (1, 1, 0, 1), 'vsum8': (1, 0, 1, 1), 'veq': (2, 0, 1, 1), 'vfind8': (1, 1, 1, 1)}
+VECOPS = list(VECS)
+NARROW = {'u8': ('zext', 8), 'u16': ('zext', 16), 'u32': ('zext', 32), 'i8': ('sext', 8), 'i16': ('sext', 16), 'i32': ('sext', 32)}
 
 
 class PError(Exception):
@@ -44,9 +61,37 @@ class Sig:
         self.decls = []          # (slot, name, line) for diagnostics
 
 
+class Region:
+    """a fixed memory region: kind 'static' (zeroed program data) or 'mmio' (device memory at a physical base, needs !hw)"""
+    def __init__(self, kind, name, size, base=0):
+        self.kind, self.name, self.size, self.base = kind, name, size, base
+
+
+class SigT:
+    """a function-pointer type and its table: handles are indexes into members (function indexes)"""
+    def __init__(self, name, params, ret):
+        self.name, self.params, self.ret, self.members = name, params, ret, []
+
+
 class Module:
     def __init__(self):
         self.imports, self.funcs = [], []
+        self.regions, self.sigs = [], []
+
+    def region(self, name):
+        for i, r in enumerate(self.regions):
+            if r.name == name:
+                return i
+        return None
+
+    def sig(self, name):
+        for i, s in enumerate(self.sigs):
+            if s.name == name:
+                return i
+        return None
+
+    def sig_caps(self, si):
+        return sorted({c for m in self.sigs[si].members for c in self.funcs[m].caps})
 
     def func(self, name):
         for i, f in enumerate(self.funcs):
@@ -100,6 +145,51 @@ def parse_sig(t, ln, kw):
     return Sig(name, params, ret, caps), names
 
 
+def _norm(x, ty):
+    kind, w = NARROW[ty]
+    if kind == 'zext':
+        return [[x, '=', 'and', x, str((1 << w) - 1)]]
+    return [[x, '=', 'shl', x, str(64 - w)], [x, '=', 'sar', x, str(64 - w)]]
+
+
+def expand_narrow(lines):
+    """Small integer types u8 u16 u32 i8 i16 i32 for params, locals and returns. A value of a small type always holds its
+    canonical i64 form (zero- or sign-extended): it is normalised on entry and after every assignment, so arithmetic
+    wraps exactly like C's uint8_t / int16_t etc. `f32` is accepted as a documenting alias of i64 (the slot holds the bits)."""
+    out, narrow, rett = [], {}, None
+    for n, t in lines:
+        if t[0] == 'fn':
+            narrow, rett, t2, entry = {}, None, [t[0], t[1]], []
+            i = 2
+            while i < len(t):
+                x = t[i]
+                if x == '->' and i + 1 < len(t):
+                    r = t[i + 1]
+                    if r in NARROW: rett = r; r = 'i64'
+                    elif r == 'f32': r = 'i64'
+                    t2 += ['->', r]; i += 2; continue
+                if ':' in x and not x.startswith('!'):
+                    nm, ty = x.split(':', 1)
+                    if ty in NARROW: narrow[nm] = ty; entry += _norm(nm, ty); x = nm + ':i64'
+                    elif ty == 'f32': x = nm + ':i64'
+                t2.append(x); i += 1
+            out.append((n, t2)); out += [(n, e) for e in entry]; continue
+        if t[0] in ('import', 'sig'):
+            out.append((n, [('i64' if (x in NARROW or x == 'f32') else x) for x in t])); continue
+        if len(t) >= 3 and t[1] == '=' and ':' in t[0]:
+            nm, ty = t[0].split(':', 1)
+            if ty not in NARROW and ty not in ('i64', 'f32'):
+                raise PError(f"line {n}: unknown type '{ty}' (small types: u8 u16 u32 i8 i16 i32; or i64, f32)")
+            if ty in NARROW: narrow[nm] = ty
+            t = [nm] + t[1:]
+        if t[0] == 'ret' and len(t) == 2 and rett:
+            out += [(n, ['__r', '=', t[1]])] + [(n, e) for e in _norm('__r', rett)] + [(n, ['ret', '__r'])]; continue
+        out.append((n, t))
+        if len(t) >= 3 and t[1] == '=' and t[0] in narrow:
+            out += [(n, e) for e in _norm(t[0], narrow[t[0]])]
+    return out
+
+
 def expand_sugar(lines):
     """for i LO HI ... end  and  while cc a b ... end  unfold into plain loop/if/break (same IR, fewer tokens).
     `for` counts up (optional STEP, default 1) with an unsigned test and re-reads HI each pass; `cont` is not allowed inside `for`."""
@@ -122,6 +212,24 @@ def expand_sugar(lines):
             continue
         if len(t) == 8 and t[1] == '=' and t[2] == 'sel':
             out += [(n, ['__t', '=', t[7]]), (n, ['if', t[3], t[4], t[5]]), (n, ['__t', '=', t[6]]), (n, ['end']), (n, [t[0], '=', '__t'])]
+            continue
+        if len(t) == 4 and t[1] == '=' and t[2] in ('sext8', 'sext16', 'sext32', 'zext8', 'zext16', 'zext32'):
+            w = int(t[2][4:])
+            if t[2][0] == 'z':
+                out.append((n, [t[0], '=', 'and', t[3], str((1 << w) - 1)]))
+            else:
+                out += [(n, [t[0], '=', 'shl', t[3], str(64 - w)]), (n, [t[0], '=', 'sar', t[0], str(64 - w)])]
+            continue
+        if len(t) == 5 and t[1] == '=' and t[2] in ('add32', 'sub32', 'mul32'):
+            out += [(n, [t[0], '=', t[2][:3], t[3], t[4]]), (n, [t[0], '=', 'and', t[0], '0xffffffff'])]
+            continue
+        if len(t) == 5 and t[1] == '=' and t[2] in ('shl32', 'shr32', 'sar32'):
+            x, a, b = t[0], t[3], t[4]
+            seq = [['__s', '=', 'and', b, '31']]
+            if t[2] == 'shl32': seq += [[x, '=', 'shl', a, '__s'], [x, '=', 'and', x, '0xffffffff']]
+            elif t[2] == 'shr32': seq += [[x, '=', 'and', a, '0xffffffff'], [x, '=', 'shr', x, '__s']]
+            else: seq += [[x, '=', 'shl', a, '32'], [x, '=', 'sar', x, '32'], [x, '=', 'sar', x, '__s'], [x, '=', 'and', x, '0xffffffff']]
+            out += [(n, q) for q in seq]
             continue
         if len(t) == 5 and t[1] == '=' and t[2] in ('ld8s', 'ld16s', 'ld32s'):
             w = t[2][2:-1]; sh = str(64 - int(w))
@@ -161,18 +269,46 @@ def parse(src):
 def _parse(src):
     mod, pending = Module(), []
     lines = [(n, tokens(l)) for n, l in enumerate(src.splitlines(), 1)]
-    lines = expand_sugar([(n, t) for n, t in lines if t])
+    lines = expand_sugar(expand_narrow([(n, t) for n, t in lines if t]))
+    lines = expand_threads(lines)
     cur = None
-    for n, t in lines:                       # pass 1: signatures
+    fnrefs = []
+    for n, t in lines:                       # pass 1: signatures, regions, function-pointer types
         if t[0] == 'import':
             s, _ = parse_sig(t, n, 'import')
             mod.imports.append(s)
+        elif t[0] == 'static':
+            if len(t) != 3 or not re.fullmatch(r'(0x[0-9a-fA-F]+|\d+)', t[2]) or not (0 < int(t[2], 0) <= 1 << 30):
+                raise PError(f"line {n}: static needs: static NAME SIZE (1 byte to 1 GiB)")
+            if mod.region(t[1]) is not None: raise PError(f"line {n}: duplicate region '{t[1]}'")
+            mod.regions.append(Region('static', t[1], int(t[2], 0)))
+        elif t[0] == 'mmio':
+            if len(t) != 4 or not all(re.fullmatch(r'(0x[0-9a-fA-F]+|\d+)', x) for x in t[2:]) or not (0 < int(t[3], 0) <= 1 << 30):
+                raise PError(f"line {n}: mmio needs: mmio NAME PHYSICAL_BASE SIZE")
+            if mod.region(t[1]) is not None: raise PError(f"line {n}: duplicate region '{t[1]}'")
+            mod.regions.append(Region('mmio', t[1], int(t[3], 0), int(t[2], 0)))
+        elif t[0] == 'sig':
+            s, _ = parse_sig(t, n, 'import')
+            if s.caps: raise PError(f"line {n}: a sig has no capabilities (they come from its member functions)")
+            if mod.sig(s.name) is not None: raise PError(f"line {n}: duplicate sig '{s.name}'")
+            mod.sigs.append(SigT(s.name, s.params, s.ret))
+        elif len(t) == 5 and t[1] == '=' and t[2] == 'fnref':
+            fnrefs.append((n, t[3], t[4]))
         elif t[0] == 'fn':
             s, names = parse_sig(t, n, 'fn')
             if mod.func(s.name) is not None:
                 raise PError(f"line {n}: duplicate fn '{s.name}'")
             mod.funcs.append(s)
             pending.append(names)
+    for n, sg, fname in fnrefs:                # function-pointer tables: members in order of first fnref
+        si, fx = mod.sig(sg), mod.func(fname)
+        if si is None: raise PError(f"line {n}: unknown sig '{sg}' (declare: sig NAME TYPES -> RET)")
+        if fx is None: raise PError(f"line {n}: unknown fn '{fname}'")
+        S, F = mod.sigs[si], mod.funcs[fx]
+        if F.params != S.params or F.ret != S.ret:
+            raise PError(f"line {n}: fn '{fname}' does not match sig '{sg}'")
+        if fx not in S.members: S.members.append(fx)
+    _fix_thread_caps(mod)
     fi = -1
     sym = scopes = None
     nslots = 0
@@ -193,6 +329,8 @@ def _parse(src):
     def opnd(tok, n):
         if re.fullmatch(r'-?(0x[0-9a-fA-F]+|\d+)', tok):
             return ('i', s64(int(tok, 0)))
+        if re.fullmatch(r'-?\d+(\.\d*)?([eE][-+]?\d+)?f32', tok):
+            return ('i', struct.unpack('<I', struct.pack('<f', _to_f32(float(tok[:-3]))))[0])
         if re.fullmatch(r'-?\d+\.\d*([eE][-+]?\d+)?f?|-?\d+[eE][-+]?\d+f?', tok):
             return ('i', s64(struct.unpack('<Q', struct.pack('<d', float(tok.rstrip('f'))))[0]))
         if tok not in sym:
@@ -222,7 +360,7 @@ def _parse(src):
             while len(lastf.lines) < len(lastf.body): lastf.lines.append(pn)
         lastf, pn = cur, n
         k = t[0]
-        if k == 'import':
+        if k in ('import', 'static', 'mmio', 'sig') and cur is None:
             continue
         if k == 'fn':
             fi += 1
@@ -270,6 +408,57 @@ def _parse(src):
             elif k in ('break', 'cont') and 'loop' not in blocks:
                 raise PError(f"line {n}: {k} outside loop")
             b.append(ins)
+        elif k in VECS and VECS[k][2] == 0:
+            nb, hasx, _, _ = VECS[k]
+            if len(t) != 1 + nb + hasx: raise PError(f"line {n}: {k} takes {nb} bufs" + (" and a value" if hasx else ""))
+            b.append(('vec', k, None, tuple(bufslot(x, n) for x in t[1:1 + nb]), opnd(t[1 + nb], n) if hasx else None))
+        elif k in ('astore',):
+            if len(t) != 4: raise PError(f"line {n}: astore BUF INDEX VALUE")
+            b.append(('atom', 'astore', None, bufslot(t[1], n), opnd(t[2], n), opnd(t[3], n), None))
+        elif k in ('outb', 'outw', 'outl'):
+            if len(t) != 3: raise PError(f"line {n}: {k} PORT VALUE")
+            b.append(('io', k, None, opnd(t[1], n), opnd(t[2], n)))
+        elif k in SYSOPS and len(t) == 1 and k != 'rdtsc':
+            b.append(('sys', k, None))
+        elif k == 'icall':
+            b.append(_icall(t, 1, None, mod, sym, opnd, bufslot, n))
+        elif k == 'syscall' or (len(t) >= 3 and t[1] == '=' and t[2] == 'syscall'):
+            j = 1 if k == 'syscall' else 3
+            args = t[j:]
+            if not 1 <= len(args) <= 7: raise PError(f"line {n}: syscall NR [up to 6 args]")
+            ops = [('b', sym[x][0]) if (x in sym and sym[x][1] == 'b') else opnd(x, n) for x in args]   # a buf passes (ptr, len)
+            if ops[0][0] == 'b': raise PError(f"line {n}: the syscall number must be an integer")
+            if sum(2 if o[0] == 'b' else 1 for o in ops[1:]) > 6: raise PError(f"line {n}: syscall takes at most 6 argument registers (a buf uses 2)")
+            b.append(('scall', None if k == 'syscall' else target(t[0], 'i', n), ops))
+        elif len(t) >= 3 and t[1] == '=' and t[2] in ('static', 'mmio'):
+            if len(t) != 4: raise PError(f"line {n}: x = {t[2]} NAME")
+            ri = mod.region(t[3])
+            if ri is None or mod.regions[ri].kind != t[2]: raise PError(f"line {n}: unknown {t[2]} region '{t[3]}'")
+            b.append(('region', target(t[0], 'b', n), ri))
+        elif len(t) == 5 and t[1] == '=' and t[2] == 'fnref':
+            si = mod.sig(t[3])
+            b.append(('set', target(t[0], 'i', n), ('i', mod.sigs[si].members.index(mod.func(t[4])))))
+        elif len(t) >= 3 and t[1] == '=' and t[2] == 'icall':
+            b.append(_icall(t, 3, t[0], mod, sym, opnd, bufslot, n, target))
+        elif len(t) >= 3 and t[1] == '=' and t[2] in ATOMS and t[2] != 'astore':
+            op = t[2]; na = ATOM_ARGS[op]
+            if len(t) != 5 + na: raise PError(f"line {n}: x = {op} BUF INDEX" + " VALUE" * (na == 1) + " EXPECTED NEW" * (na == 2))
+            bs, ix = bufslot(t[3], n), opnd(t[4], n)
+            a_ = opnd(t[5], n) if na >= 1 else None
+            c_ = opnd(t[6], n) if na == 2 else None
+            b.append(('atom', op, target(t[0], 'i', n), bs, ix, a_, c_))
+        elif len(t) == 4 and t[1] == '=' and t[2] in ('inb', 'inw', 'inl'):
+            b.append(('io', t[2], target(t[0], 'i', n), opnd(t[3], n), None))
+        elif len(t) == 3 and t[1] == '=' and t[2] == 'rdtsc':
+            b.append(('sys', 'rdtsc', target(t[0], 'i', n)))
+        elif len(t) >= 3 and t[1] == '=' and t[2] in VECS and VECS[t[2]][2] == 1:
+            nb, hasx, _, _ = VECS[t[2]]
+            if len(t) != 3 + nb + hasx: raise PError(f"line {n}: x = {t[2]} takes {nb} bufs" + (" and a value" if hasx else ""))
+            bs = tuple(bufslot(x, n) for x in t[3:3 + nb])
+            x_ = opnd(t[3 + nb], n) if hasx else None
+            b.append(('vec', t[2], target(t[0], 'i', n), bs, x_))
+        elif k in ('static', 'mmio', 'sig'):
+            raise PError(f"line {n}: {k} is a top-level declaration")
         elif k.startswith('st') and k[2:] in ('8', '16', '32', '64'):
             b.append(('st', int(k[2:]), bufslot(t[1], n), opnd(t[2], n), opnd(t[3], n)))
         elif k == 'call':
@@ -335,11 +524,83 @@ def _call(t, i, dst, mod, sym, opnd, bufslot, n, target=None):
     return ('callh' if host else 'call', idx, d, ops)
 
 
+def _icall(t, i, dst, mod, sym, opnd, bufslot, n, target=None):
+    si = mod.sig(t[i])
+    if si is None:
+        raise PError(f"line {n}: unknown sig '{t[i]}'")
+    S = mod.sigs[si]
+    h = opnd(t[i + 1], n)
+    args = t[i + 2:]
+    if len(args) != len(S.params):
+        raise PError(f"line {n}: sig '{S.name}' takes {len(S.params)} args, got {len(args)}")
+    ops = [('r', bufslot(a, n)) if ty == 'b' else opnd(a, n) for a, ty in zip(args, S.params)]
+    d = None
+    if dst is not None:
+        if S.ret is None:
+            raise PError(f"line {n}: sig '{S.name}' returns nothing")
+        d = target(dst, 'i', n)
+    return ('icall', si, d, h, ops)
+
+
+TASK_FN = '__task'
+
+
+def expand_threads(lines):
+    """`t = spawn H ARG BUF` and `r = join T` (needs !thread). H is a handle of `sig task i64 buf -> i64`.
+    Adds the task sig, the thread imports and the __task trampoline the runtime enters each new thread through."""
+    if not any(len(t) >= 3 and t[1] == '=' and t[2] in ('spawn', 'join') for _, t in lines):
+        return lines
+    out, n0 = [], lines[0][0]
+    if not any(t[0] == 'sig' and len(t) > 1 and t[1] == 'task' for _, t in lines):
+        out.append((n0, ['sig', 'task', 'i64', 'buf', '->', 'i64']))
+    out += [(n0, ['import', 'thread.spawn', 'i64', 'i64', 'buf', '->', 'i64', '!thread']),
+            (n0, ['import', 'thread.join', 'i64', '->', 'i64', '!thread'])]
+    for n, t in lines:
+        if len(t) >= 3 and t[1] == '=' and t[2] == 'spawn':
+            if len(t) != 6: raise PError(f"line {n}: t = spawn HANDLE ARG BUF")
+            t = [t[0], '=', 'call', '@thread.spawn'] + t[3:]
+        elif len(t) >= 3 and t[1] == '=' and t[2] == 'join':
+            if len(t) != 4: raise PError(f"line {n}: r = join THREAD")
+            t = [t[0], '=', 'call', '@thread.join', t[3]]
+        out.append((n, t))
+    out += [(n0, ['fn', TASK_FN, 'h:i64', 'a:i64', 's:buf', '->', 'i64']), (n0, ['r', '=', 'icall', 'task', 'h', 'a', 's']),
+            (n0, ['ret', 'r']), (n0, ['endfn'])]
+    return out
+
+
+def _fix_thread_caps(mod):
+    """the trampoline holds exactly the capabilities of the task table, and spawning needs them too (plus !thread)"""
+    ti, si = mod.func(TASK_FN), mod.sig('task')
+    if ti is None or si is None:
+        return
+    caps = mod.sig_caps(si)
+    mod.funcs[ti].caps = tuple(sorted(set(caps)))
+    sp = mod.imp('thread.spawn')
+    if sp is not None:
+        mod.imports[sp].caps = tuple(sorted(set(caps) | {'thread'}))
+
+
+def _to_f32(x):
+    import ctypes
+    return ctypes.c_float(x).value
+
+
 # ---------------------------------------------------------------- verifier
 def verify(mod, grant=None):
     """Check types, definite assignment, scopes, capabilities and structure.
     Returns {fn_index: (max_slots, [defined-slot set per instruction])}."""
     info = {}
+    try:
+        for r in mod.regions:
+            if r.kind not in ('static', 'mmio') or not (0 < r.size <= 1 << 30) or not (0 <= r.base < 1 << 64):
+                raise PError(f"region {r.name}: bad kind or size")
+        for S in mod.sigs:
+            for m in S.members:
+                F = mod.funcs[m]
+                if F.params != S.params or F.ret != S.ret:
+                    raise PError(f"sig {S.name}: member '{F.name}' has another type")
+    except (IndexError, TypeError, AttributeError):
+        raise PError("malformed region or sig table")
     for fi, f in enumerate(mod.funcs):
         try:
             info[fi] = _verify_fn(mod, f, grant)
@@ -366,6 +627,8 @@ def _verify_fn(mod, f, grant):
     snaps, kinds, live, maxs = [], [], [], max(st) + 1 if st else 0
 
     def need_i(i, o):
+        if o[0] not in ('r', 'i'):
+            err(i, "a buf operand is only allowed in syscall")
         if o[0] == 'r' and st.get(o[1]) != 'i':
             err(i, f"slot {o[1]} is not a defined integer")
     def need_b(i, sl):
@@ -457,6 +720,82 @@ def _verify_fn(mod, f, grant):
                 need_i(i, ins[1])
         elif k == 'trap':
             pass
+        elif k == 'region':
+            _, d, ri = ins
+            if not (0 <= ri < len(mod.regions)):
+                err(i, "bad region")
+            if mod.regions[ri].kind == 'mmio' and 'hw' not in f.caps:
+                err(i, f"mmio region '{mod.regions[ri].name}' needs capability !hw")
+            setdst(i, d, 'b')
+        elif k == 'icall':
+            _, si, d, h, args = ins
+            S = mod.sigs[si]
+            need_i(i, h)
+            if len(args) != len(S.params):
+                err(i, "wrong argument count")
+            for o, ty in zip(args, S.params):
+                need_b(i, o[1]) if ty == 'b' else need_i(i, o)
+            sc = set(mod.sig_caps(si))
+            if not sc <= set(f.caps):
+                err(i, f"indirect call through '{S.name}' may reach functions needing {sorted(sc - set(f.caps))}")
+            if d is not None:
+                if S.ret is None:
+                    err(i, "sig returns nothing")
+                setdst(i, d, 'i')
+        elif k == 'atom':
+            _, op, d, bs, ix, a_, c_ = ins
+            if op not in ATOMS:
+                err(i, "bad atomic op")
+            need_b(i, bs); need_i(i, ix)
+            na = ATOM_ARGS[op]
+            if (a_ is not None) != (na >= 1) or (c_ is not None) != (na == 2):
+                err(i, "wrong atomic operands")
+            if a_ is not None: need_i(i, a_)
+            if c_ is not None: need_i(i, c_)
+            if (d is None) != (op == 'astore'):
+                err(i, "atomic result")
+            setdst(i, d, 'i')
+        elif k == 'io':
+            _, op, d, port, v = ins
+            if op not in IOS:
+                err(i, "bad io op")
+            if 'hw' not in f.caps:
+                err(i, f"{op} needs capability !hw")
+            need_i(i, port)
+            if op.startswith('in'):
+                if d is None or v is not None: err(i, "in needs a result")
+                setdst(i, d, 'i')
+            else:
+                if d is not None or v is None: err(i, "out takes a value")
+                need_i(i, v)
+        elif k == 'sys':
+            _, op, d = ins
+            if op not in SYSOPS:
+                err(i, "bad sys op")
+            if op in SYS_HW and 'hw' not in f.caps:
+                err(i, f"{op} needs capability !hw")
+            if (d is None) != (op != 'rdtsc'):
+                err(i, "sys result")
+            setdst(i, d, 'i')
+        elif k == 'scall':
+            _, d, args = ins
+            if 'os' not in f.caps:
+                err(i, "syscall needs capability !os")
+            if not 1 <= len(args) or sum(2 if o[0] == 'b' else 1 for o in args[1:]) > 6 or args[0][0] == 'b':
+                err(i, "syscall arity")
+            for o in args:
+                need_b(i, o[1]) if o[0] == 'b' else need_i(i, o)
+            setdst(i, d, 'i')
+        elif k == 'vec':
+            _, op, d, bufs, x = ins
+            if op not in VECS:
+                err(i, "bad vector op")
+            nb, hasx, hasr, _ = VECS[op]
+            if len(bufs) != nb or (x is not None) != bool(hasx) or (d is not None) != bool(hasr):
+                err(i, "wrong vector operands")
+            for bs in bufs: need_b(i, bs)
+            if x is not None: need_i(i, x)
+            setdst(i, d, 'i')
         else:
             err(i, f"unknown instruction {k}")
     if kinds:
@@ -471,7 +810,15 @@ def _verify_fn(mod, f, grant):
 # ---------------------------------------------------------------- binary format
 OPC = {'set': 0x01, 'ret0': 0x02, 'ret': 0x03, 'trap': 0x04, 'loop': 0x05, 'else': 0x06, 'end': 0x07,
        'break': 0x08, 'cont': 0x09, 'len': 0x0A, 'slice': 0x0B, 'call': 0x0C, 'callh': 0x0D}
+OPC.update(region=0x0E, icall=0x0F, vec=0x78, scall=0x79)
 ALU0, IF0, ASSERT0, LD0, ST0 = 0x10, 0x30, 0x40, 0x50, 0x54
+ATOM0, IO0, SYS0, ALU2 = 0x60, 0x68, 0x70, 0x80
+P7_KINDS = ('region', 'icall', 'atom', 'io', 'sys', 'vec', 'scall')
+
+
+def is_p7(mod):
+    return bool(mod.regions or mod.sigs) or any(i[0] in P7_KINDS or (i[0] == 'alu' and ALUS.index(i[1]) >= NALU1)
+                                                 for f in mod.funcs for i in f.body)
 
 
 def uvar(n):
@@ -495,10 +842,12 @@ def rvar(buf, p):
 
 
 def enc_op(o):
+    if o[0] == 'b':
+        return bytes([0xFE, o[1]])
     if o[0] == 'r':
         return bytes([o[1]])
     v = o[1]
-    if 0 <= v <= 0xDE:
+    if 0 <= v <= 0xDD:                   # one byte 0x20..0xFD; 0xFE marks a buf operand, 0xFF a varint
         return bytes([0x20 + v])
     return b'\xFF' + uvar(((v << 1) ^ (v >> 63)) & M64)
 
@@ -507,6 +856,8 @@ def dec_op(buf, p):
     b = buf[p]; p += 1
     if b < 0x20:
         return ('r', b), p
+    if b == 0xFE:
+        return ('b', buf[p]), p + 1
     if b == 0xFF:
         z, p = rvar(buf, p)
         return ('i', s64((z >> 1) ^ -(z & 1))), p
@@ -520,7 +871,30 @@ def body_bytes(f):
         if k == 'set':
             body += bytes([OPC['set'], ins[1]]) + enc_op(ins[2])
         elif k == 'alu':
-            body += bytes([ALU0 + ALUS.index(ins[1]), ins[2]]) + enc_op(ins[3]) + enc_op(ins[4])
+            ai = ALUS.index(ins[1])
+            body += bytes([ALU0 + ai if ai < NALU1 else ALU2 + ai - NALU1, ins[2]]) + enc_op(ins[3]) + enc_op(ins[4])
+        elif k == 'region':
+            body += bytes([OPC['region'], ins[1]]) + uvar(ins[2])
+        elif k == 'icall':
+            _, si, d, h, args = ins
+            body += bytes([OPC['icall']]) + uvar(si) + bytes([0xFF if d is None else d]) + enc_op(h) + bytes([len(args)])
+            for o in args:
+                body += enc_op(o)
+        elif k == 'atom':
+            _, op, d, bs, ix, a_, c_ = ins
+            body += bytes([ATOM0 + ATOMS.index(op), 0xFF if d is None else d, bs]) + enc_op(ix)
+            body += (enc_op(a_) if a_ is not None else b'') + (enc_op(c_) if c_ is not None else b'')
+        elif k == 'io':
+            _, op, d, port, v = ins
+            body += bytes([IO0 + IOS.index(op), 0xFF if d is None else d]) + enc_op(port) + (enc_op(v) if v is not None else b'')
+        elif k == 'sys':
+            body += bytes([SYS0 + SYSOPS.index(ins[1]), 0xFF if ins[2] is None else ins[2]])
+        elif k == 'vec':
+            _, op, d, bufs, x = ins
+            body += bytes([OPC['vec'], VECOPS.index(op), 0xFF if d is None else d, len(bufs)]) + bytes(bufs) + (enc_op(x) if x is not None else b'')
+        elif k == 'scall':
+            _, d, args = ins
+            body += bytes([OPC['scall'], 0xFF if d is None else d, len(args)]) + b''.join(enc_op(o) for o in args)
         elif k in ('if', 'assert'):
             body += bytes([(IF0 if k == 'if' else ASSERT0) + CCS.index(ins[1])]) + enc_op(ins[2]) + enc_op(ins[3])
         elif k == 'ld':
@@ -545,7 +919,8 @@ def body_bytes(f):
 
 def encode(mod):
     caps = sorted({c for s in mod.imports + mod.funcs for c in s.caps})
-    out = bytearray(b'PTH1')
+    v2 = is_p7(mod)
+    out = bytearray(b'PTH2' if v2 else b'PTH1')
     out += uvar(len(caps))
     for c in caps:
         out += uvar(len(c)) + c.encode()
@@ -562,12 +937,21 @@ def encode(mod):
     for f in mod.funcs:
         body = body_bytes(f)
         out += sig(f) + uvar(len(body)) + body
+    if v2:
+        out += uvar(len(mod.regions))
+        for r in mod.regions:
+            out += bytes([0 if r.kind == 'static' else 1]) + uvar(len(r.name)) + r.name.encode() + uvar(r.size) + uvar(r.base)
+        out += uvar(len(mod.sigs))
+        for S in mod.sigs:
+            out += uvar(len(S.name)) + S.name.encode() + bytes([len(S.params)]) + bytes(1 if t == 'b' else 0 for t in S.params)
+            out += bytes([2 if S.ret is None else 1]) + uvar(len(S.members)) + b''.join(uvar(m) for m in S.members)
     return bytes(out)
 
 
 def decode(buf):
-    if buf[:4] != b'PTH1':
-        raise PError("not a PTH1 binary")
+    if buf[:4] not in (b'PTH1', b'PTH2'):
+        raise PError("not a PTH1/PTH2 binary")
+    v2 = buf[:4] == b'PTH2'
     p = 4
     try:
         nc, p = rvar(buf, p)
@@ -590,7 +974,7 @@ def decode(buf):
         for _ in range(n):
             s, p = sig(p); mod.imports.append(s)
         n, p = rvar(buf, p)
-        inv = {v: k for k, v in OPC.items()}
+        inv = {v: k for k, v in OPC.items() if k not in ('region', 'icall', 'vec', 'scall')}
         for _ in range(n):
             s, p = sig(p)
             ln, p = rvar(buf, p)
@@ -620,9 +1004,40 @@ def decode(buf):
                         body.append((k, idx, d, args))
                     else:
                         body.append((k,))
-                elif ALU0 <= o < ALU0 + len(ALUS):
+                elif ALU0 <= o < ALU0 + NALU1 or (v2 and ALU2 <= o < ALU2 + len(ALUS) - NALU1):
                     d = buf[p]; p += 1; a, p = dec_op(buf, p); c, p = dec_op(buf, p)
-                    body.append(('alu', ALUS[o - ALU0], d, a, c))
+                    body.append(('alu', ALUS[o - ALU0] if o < ALU2 else ALUS[NALU1 + o - ALU2], d, a, c))
+                elif v2 and o == OPC['region']:
+                    d = buf[p]; p += 1; ri, p = rvar(buf, p); body.append(('region', d, ri))
+                elif v2 and o == OPC['icall']:
+                    si, p = rvar(buf, p); d = None if buf[p] == 0xFF else buf[p]; p += 1
+                    h, p = dec_op(buf, p); na = buf[p]; p += 1; args = []
+                    for _ in range(na):
+                        a, p = dec_op(buf, p); args.append(a)
+                    body.append(('icall', si, d, h, args))
+                elif v2 and ATOM0 <= o < ATOM0 + len(ATOMS):
+                    op = ATOMS[o - ATOM0]; d = None if buf[p] == 0xFF else buf[p]; bs = buf[p + 1]; p += 2
+                    ix, p = dec_op(buf, p); a_ = c_ = None
+                    if ATOM_ARGS[op] >= 1: a_, p = dec_op(buf, p)
+                    if ATOM_ARGS[op] == 2: c_, p = dec_op(buf, p)
+                    body.append(('atom', op, d, bs, ix, a_, c_))
+                elif v2 and IO0 <= o < IO0 + len(IOS):
+                    op = IOS[o - IO0]; d = None if buf[p] == 0xFF else buf[p]; p += 1
+                    port, p = dec_op(buf, p); v = None
+                    if op.startswith('out'): v, p = dec_op(buf, p)
+                    body.append(('io', op, d, port, v))
+                elif v2 and SYS0 <= o < SYS0 + len(SYSOPS):
+                    body.append(('sys', SYSOPS[o - SYS0], None if buf[p] == 0xFF else buf[p])); p += 1
+                elif v2 and o == OPC['vec']:
+                    op = VECOPS[buf[p]]; d = None if buf[p + 1] == 0xFF else buf[p + 1]; nb = buf[p + 2]; p += 3
+                    bufs = tuple(buf[p:p + nb]); p += nb; x = None
+                    if VECS[op][1]: x, p = dec_op(buf, p)
+                    body.append(('vec', op, d, bufs, x))
+                elif v2 and o == OPC['scall']:
+                    d = None if buf[p] == 0xFF else buf[p]; na = buf[p + 1]; p += 2; args = []
+                    for _ in range(na):
+                        a, p = dec_op(buf, p); args.append(a)
+                    body.append(('scall', d, args))
                 elif IF0 <= o < IF0 + 10 or ASSERT0 <= o < ASSERT0 + 10:
                     a, p = dec_op(buf, p); c, p = dec_op(buf, p)
                     body.append(('if', CCS[o - IF0], a, c) if o < ASSERT0 else ('assert', CCS[o - ASSERT0], a, c))
@@ -638,6 +1053,27 @@ def decode(buf):
             if p != end:
                 raise PError("function body length mismatch")
             mod.funcs.append(s)
+        if v2:
+            n, p = rvar(buf, p)
+            for _ in range(n):
+                kind = buf[p]; p += 1
+                if kind > 1: raise PError("bad region kind")
+                ln, p = rvar(buf, p); name = buf[p:p + ln].decode(); p += ln
+                size, p = rvar(buf, p); base, p = rvar(buf, p)
+                mod.regions.append(Region('static' if kind == 0 else 'mmio', name, size, base))
+            n, p = rvar(buf, p)
+            for _ in range(n):
+                ln, p = rvar(buf, p); name = buf[p:p + ln].decode(); p += ln
+                npar = buf[p]; p += 1
+                params = ['b' if x else 'i' for x in buf[p:p + npar]]; p += npar
+                ret = None if buf[p] == 2 else 'i'; p += 1
+                S = SigT(name, params, ret)
+                nm, p = rvar(buf, p)
+                for _ in range(nm):
+                    m, p = rvar(buf, p); S.members.append(m)
+                mod.sigs.append(S)
+        if p != len(buf):
+            raise PError("trailing bytes after module")
     except (IndexError, UnicodeDecodeError):
         raise PError("truncated or corrupt binary")
     return mod
@@ -651,9 +1087,20 @@ class Buf:
 
 def run_vm(mod, name, args, host=None, fuel=10_000_000, depth_limit=200, hook=None):
     """Reference semantics. args: ints and Buf. host: {import name: python callable}."""
-    host = host or {}
+    host = dict(host or {})
     state = {'fuel': fuel}
     plans = {}
+    if not hasattr(mod, 'vm_regions') or len(mod.vm_regions) != len(mod.regions):
+        mk = host.get('__mmio__', lambda r: bytearray(r.size))
+        mod.vm_regions = [bytearray(r.size) if r.kind == 'static' else mk(r) for r in mod.regions]
+    threads = {}
+    if 'thread.spawn' not in host:           # the VM runs a spawned task to completion at once: a valid serialisation
+        def _spawn(h, a, b):
+            tid = len(threads) + 1
+            threads[tid] = call(mod.func(TASK_FN), [h, a, b], 1)
+            return tid
+        host['thread.spawn'] = _spawn
+        host['thread.join'] = lambda tid: threads.pop(tid) if tid in threads else (_ for _ in ()).throw(PTrap("join of unknown thread"))
 
     def plan(fi):
         if fi in plans:
@@ -752,10 +1199,124 @@ def run_vm(mod, name, args, host=None, fuel=10_000_000, depth_limit=200, hook=No
                 return None if ins[1] is None else val(ins[1])
             elif k == 'trap':
                 raise PTrap("trap")
+            elif k == 'region':
+                R[ins[1]] = Buf(mod.vm_regions[ins[2]])
+            elif k == 'icall':
+                _, si, d, h, a = ins
+                hv, S = val(h), mod.sigs[si]
+                if hv >= len(S.members):
+                    raise PTrap("bad function handle")
+                argv = [R[o[1]] if (o[0] == 'r' and isinstance(R[o[1]], Buf)) else val(o) for o in a]
+                r = call(S.members[hv], argv, depth + 1)
+                if d is not None:
+                    R[d] = (r or 0) & M64
+            elif k == 'atom':
+                _, op, d, bs, ix, a_, c_ = ins
+                b, x = R[bs], val(ix)
+                if x >= b.n // 8:
+                    raise PTrap("out of bounds atomic")
+                o = b.off + x * 8
+                if o % 8:
+                    raise PTrap("misaligned atomic")
+                old_ = int.from_bytes(b.mem[o:o + 8], 'little')
+                new_ = {'aload': old_, 'astore': val(a_) if a_ else 0, 'aadd': (old_ + (val(a_) if a_ else 0)) & M64,
+                        'axchg': val(a_) if a_ else 0}.get(op)
+                if op == 'acas':
+                    new_ = val(c_) if old_ == val(a_) else old_
+                if op == 'astore':
+                    new_ = val(a_)
+                b.mem[o:o + 8] = new_.to_bytes(8, 'little')
+                if d is not None:
+                    R[d] = old_
+            elif k == 'io':
+                _, op, d, port, v = ins
+                f_io = host.get('__io__')
+                if f_io is None:
+                    raise PTrap("no port I/O on this host")
+                r = f_io(op, val(port) & 0xFFFF, None if v is None else val(v))
+                if d is not None:
+                    R[d] = (r or 0) & {'inb': 0xFF, 'inw': 0xFFFF, 'inl': 0xFFFFFFFF}[op]
+            elif k == 'sys':
+                if ins[1] == 'rdtsc':
+                    R[ins[2]] = host['__rdtsc__']() if '__rdtsc__' in host else state['fuel'] ^ M64
+                elif ins[1] in ('cli', 'sti', 'hlt') and '__sys__' in host:
+                    host['__sys__'](ins[1])
+            elif k == 'scall':
+                _, d, a = ins
+                f_sc = host.get('__syscall__')
+                if f_sc is None:
+                    raise PTrap("no system calls on this host")
+                r = f_sc(*[R[o[1]] if o[0] == 'b' else val(o) for o in a])
+                if d is not None:
+                    R[d] = (r or 0) & M64
+            elif k == 'vec':
+                _, op, d, bufs, x = ins
+                r = vec_op(op, [R[bsl] for bsl in bufs], None if x is None else val(x))
+                if d is not None:
+                    R[d] = r
             pc = nxt
         return None
 
     return call(mod.func(name), list(args), 0)
+
+
+def vec_op(op, bufs, x):
+    """reference semantics of the bulk vector ops (shared by the VM and the tests)"""
+    nb, hasx, hasr, w = VECS[op]
+    if op == 'vsum8':
+        b = bufs[0]; return sum(b.mem[b.off:b.off + b.n]) & M64
+    if op == 'vfind8':
+        b = bufs[0]; i = bytes(b.mem[b.off:b.off + b.n]).find(bytes([x & 0xFF])); return b.n if i < 0 else i
+    if op == 'veq':
+        a, b = bufs; return int(a.n == b.n and a.mem[a.off:a.off + a.n] == b.mem[b.off:b.off + b.n])
+    d = bufs[0]
+    if op == 'vfill8':
+        d.mem[d.off:d.off + d.n] = bytes([x & 0xFF]) * d.n; return 0
+    for s_ in bufs[1:]:
+        if s_.n != d.n:
+            raise PTrap("vector length mismatch")
+        if s_.mem is d.mem and s_.off != d.off and s_.off < d.off + d.n and d.off < s_.off + s_.n:
+            raise PTrap("vector operands partially overlap")
+    if d.n % w:
+        raise PTrap("vector length is not a multiple of the element size")
+    if op == 'vcopy':
+        a = bufs[1]; d.mem[d.off:d.off + d.n] = bytes(a.mem[a.off:a.off + a.n]); return 0
+    a, b = bufs[1], bufs[2]
+    A, B = bytes(a.mem[a.off:a.off + a.n]), bytes(b.mem[b.off:b.off + b.n])
+    out = bytearray(d.n)
+    m = (1 << (8 * w)) - 1
+    for i in range(0, d.n, w):
+        u, v = int.from_bytes(A[i:i + w], 'little'), int.from_bytes(B[i:i + w], 'little')
+        r = {'vadd': u + v, 'vsub': u - v, 'vand': u & v, 'vor': u | v, 'vxor': u ^ v, 'vminu8': min(u, v), 'vmaxu8': max(u, v)}[op.rstrip('0123456789') if not op.startswith('vm') else op]
+        out[i:i + w] = (r & m).to_bytes(w, 'little')
+    d.mem[d.off:d.off + d.n] = out
+    return 0
+
+
+def _f32(x): return struct.unpack('<f', struct.pack('<I', x & 0xFFFFFFFF))[0]
+def _b32(x):
+    if x != x: return 0x7FC00000                   # canonical quiet NaN, f32
+    return struct.unpack('<I', struct.pack('<f', _to_f32(x)))[0]
+
+
+def _f32alu(op, a, b):
+    if op == 'f32tof':
+        x = _f32(a); return 0x7FF8000000000000 if x != x else _b(x)
+    if op == 'ftof32':
+        return _b32(_f(a))
+    x, y = _f32(a), _f32(b)
+    if op == 'f32add': return _b32(x + y)
+    if op == 'f32sub': return _b32(x - y)
+    if op == 'f32mul': return _b32(x * y)
+    if op == 'f32div':
+        if y == 0.0:
+            if x != x or x == 0.0: return 0x7FC00000
+            neg = (x < 0) != ((b >> 31) & 1 == 1)
+            return 0xFF800000 if neg else 0x7F800000
+        return _b32(x / y)
+    if op == 'f32sqrt':
+        import math
+        return 0x7FC00000 if x < 0 or x != x else _b32(math.sqrt(x))
 
 
 def _f(x): return struct.unpack('<d', struct.pack('<Q', x & M64))[0]
@@ -789,6 +1350,7 @@ def _falu(op, a, b):
 
 def alu(op, a, b):
     if op in FLOAT_OPS: return _falu(op, a, b)
+    if op in F32_OPS: return _f32alu(op, a, b)
     if op == 'add': return (a + b) & M64
     if op == 'sub': return (a - b) & M64
     if op == 'mul': return (a * b) & M64

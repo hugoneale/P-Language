@@ -3,7 +3,7 @@
 The idea: **the AI writes small, boring, verifiable source; the compiler does the heavy lifting.** Everything below is implemented and tested unless it says otherwise.
 
 ## 1. Translation blocks: sugar that expands to fixed IR
-Every convenience in P is a *translation block*: a surface form that expands, before verification, into a fixed pattern of the core operations. An AI therefore only learns the small core's semantics, and the compiler guarantees the expansion. Nothing here adds a new trust assumption: the verifier only ever sees the core.
+Every convenience in P-Type is a *translation block*: a surface form that expands, before verification, into a fixed pattern of the core operations. An AI therefore only learns the small core's semantics, and the compiler guarantees the expansion. Nothing here adds a new trust assumption: the verifier only ever sees the core.
 
 | surface form | expands to |
 |---|---|
@@ -24,7 +24,7 @@ Measured: `for`/`while` alone cut source tokens by 26% on the benchmark kernels 
 ## 2. Diagnostics designed for machines
 `p check FILE --json` prints one JSON object: `ok`, `error`, `line`, `source` (the offending line), `hint` (for a typo, the closest known name). A rejected program costs the AI tens of tokens, not hundreds:
 
-| mistake | gcc | rustc | javac | P | P `--json` |
+| mistake | gcc | rustc | javac | P-Type | P-Type `--json` |
 |---|---|---|---|---|---|
 | undeclared name | 98 | 102 | 56 | **19** | 63 |
 | wrong argument count | 111 | 193 | 88 | **14** | 44 |
@@ -71,4 +71,4 @@ One kernel in six benefits; the rest are within noise. The search is cheap, safe
 See `GENOME.md`. Tested and kept: a shared codon dictionary (bodies shrink to 57% of raw; storage only), CRC16 error correction (corrects all single-bit flips; not a security feature), unfolding compact source into core IR (the `for`/`while` result above). The genetic search is the one mechanism that changes machine code quality. **"Info blocks from string theory": no testable mapping to code generation was found, so nothing was built under that name** and no claim is made.
 
 ## 7. Honest limits of the compiler
-It does not beat C. Across the six kernels P is level on memory-bound loops (hash, sieve) and 1.2x to 3.2x slower on recursion (fib), SHA-256 and matrix multiply. The causes are known (see `BENCHMARKS.md`): every call has a stack-limit prologue, bounds checks inside inner loops are only removed for the simplest loop shapes, no vectorisation, no instruction scheduling, no rematerialisation. Each is a back-end project; none needs a language change.
+It does not beat C. Across the six kernels P-Type is level on memory-bound loops (hash, sieve) and 1.2x to 3.2x slower on recursion (fib), SHA-256 and matrix multiply. The causes are known (see `BENCHMARKS.md`): every call has a stack-limit prologue, bounds checks inside inner loops are only removed for the simplest loop shapes, no vectorisation, no instruction scheduling, no rematerialisation. Each is a back-end project; none needs a language change.

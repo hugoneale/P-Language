@@ -1,9 +1,9 @@
-# Genome-inspired ideas for P: what survived testing
+# Genome-inspired ideas for P-Type: what survived testing
 
-Script: `genome_experiments.py` (stdlib only, reproduces every number). Corpus: 21 P functions (556 bytes of body code).
+Script: `genome_experiments.py` (stdlib only, reproduces every number). Corpus: 21 P-Type functions (556 bytes of body code).
 Same standard as the Thrum wave experiment: each idea gets a test, and the answer is allowed to be no.
 
-| Biology | P idea | Result |
+| Biology | P-Type idea | Result |
 |---|---|---|
 | Codons, a shared genetic code | A fixed dictionary of common instruction byte-pairs ("codons") plus a static probability table, shipped with the loader and free per module. | **Works, modestly.** Leave-one-function-out: function bodies shrink to **57-58%** of raw (556 B to 319 B) with 32 codons, beating a per-function deflate (104%, worse than raw) and a plain byte model (65%); 128 codons adds nothing (324 B). Single-stream deflate of the whole corpus gets 352 B but needs all functions together. Saves storage and transfer only. It does nothing for runtime speed or RAM, because code is decoded before it runs. Needs an entropy decoder in the loader. Corpus is tiny, so treat as directional. |
 | DNA repair, redundancy | Error-correcting code on the binary. | **Works, and is cheap.** Without protection, 60.6% of single-bit flips are rejected by decode+verify but **39.4% are silently accepted as a different valid program**. Adding CRC16 (2 bytes, 0.38%) detected **4184/4184** flips and corrected **4184/4184** back to the original. This is ordinary ECC, useful for flash/bit rot and for the Hive's transfers. It is not security: an attacker recomputes it, so integrity still needs a hash or signature. Verdict: adopt as a 2-byte footer per 512-byte block. |

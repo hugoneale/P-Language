@@ -1,6 +1,6 @@
-# P for AI: paste this into your context (about 900 tokens)
+# P-Type for AI: paste this into your context (about 900 tokens)
 
-You write **P**, a small safe systems language. One statement per line, no nesting, no expressions. Output only code unless asked.
+You write **P-Type**, a small safe systems language. One statement per line, no nesting, no expressions. Output only code unless asked.
 
 ```
 fn NAME a:i64 s:buf -> i64 !cap     ; params: i64 or buf (pointer+length). return: i64 or nothing. !cap = capability, only if needed

@@ -1,6 +1,6 @@
-# dP: Design P
+# P-Type (dP): the design language
 
-dP is the design language of P. It gives you what CSS and JavaScript give a web page, inside the same language and the same toolchain as your systems code, and it is small enough for an AI to hold in its head (about 700 tokens, see the end).
+dP is the design language of P-Type. It gives you what CSS and JavaScript give a web page, inside the same language and the same toolchain as your systems code, and it is small enough for an AI to hold in its head (about 700 tokens, see the end).
 
 One dP source produces:
 1. a **self-contained HTML page** (real CSS, real JavaScript, no framework, no network),
@@ -45,7 +45,7 @@ view {
 | `:root { --name: value; }` | theme variables; use as `var(--name)` in any value |
 | `state NAME = EXPR` | reactive state. Any assignment re-renders the view |
 | `fn NAME(a, b) { ... }` | script function; may `return`; assigns to state by name |
-| `link "file.p"` | make the P functions of a file callable (not needed inside a `.p` file) |
+| `link "file.p"` | make the P-Type functions of a file callable (not needed inside a `.p` file) |
 | `SELECTOR { prop: value; ... }` | style rule |
 | `@media (max-width: N) { rules }` | also `min-width` |
 | `view { nodes }` | the UI tree |
@@ -81,8 +81,8 @@ Expressions: numbers, strings, `true false`, `+ - * / %`, comparisons, `&& || !`
 
 Numbers are doubles (like JavaScript). `+` with a string concatenates.
 
-## Calling P from dP
-Any P function with integer parameters can be called from a handler or an expression. In a browser it runs as **compiled JavaScript produced from the P function itself** (BigInt arithmetic, identical results to the P VM; tested on 440 random calls). Functions named `*_f64` receive and return real numbers. Functions that take a `buf`, use host calls or hold capabilities are not available in dP and are reported at build time.
+## Calling P-Type from dP
+Any P-Type function with integer parameters can be called from a handler or an expression. In a browser it runs as **compiled JavaScript produced from the P-Type function itself** (BigInt arithmetic, identical results to the P-Type VM; tested on 440 random calls). Functions named `*_f64` receive and return real numbers. Functions that take a `buf`, use host calls or hold capabilities are not available in dP and are reported at build time.
 
 ```text
 fn collatz n:i64 -> i64 ... endfn           ; in app.p

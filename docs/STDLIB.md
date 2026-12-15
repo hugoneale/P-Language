@@ -1,6 +1,6 @@
 # Standard library (`use std.NAME`)
 
-All functions are ordinary P, verified, bounds-checked, tested against Python on random inputs on both the VM and native x86-64 (`tests/test_std.py`). Only what you call is compiled in.
+All functions are ordinary P-Type, verified, bounds-checked, tested against Python on random inputs on both the VM and native x86-64 (`tests/test_std.py`). Only what you call is compiled in.
 
 | module | function | does |
 |---|---|---|

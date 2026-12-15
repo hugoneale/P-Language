@@ -2,7 +2,7 @@
 """p: the P toolchain.
   p check FILE [--json]                 preprocess, parse, verify; --json gives machine-readable diagnostics for AI tools
   p run FILE FN [ARG...] [--target T]   T = auto (default) | vm | x86_64. ARG: integer, float like 2.5f, s:TEXT, hex:BYTES, zero:N
-  p build FILE -o OUT [--target T]      T = portable (PTH1, default) | x86_64 | aarch64 ; add --no-inline --no-learn --keep-all
+  p build FILE -o OUT [--target T]      T = portable (PTH1/PTH2, default) | x86_64 | aarch64 | riscv64 ; add --no-inline --no-learn --keep-all
   p bundle FILE FN ARG... -o F.json     reproducible bug bundle (source, args, forensic trace)
   p explain CODE | p codes              what an error code means and the usual fixes
   Report options (any command): --report off|min|normal|verbose|forensic  --format text|json|ai  --mode dev|test|release
@@ -12,7 +12,7 @@
   p targets                             show host, backends and what is tested
   p dp FILE.dp [-o out.html|out.svg]    render a dP design file (see docs/dP.md)
 Exit code 0 = ok, 1 = rejected or trapped."""
-import sys, os, re, json, platform, ctypes, mmap
+import sys, os, re, json, platform, ctypes, mmap, struct
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
 from pcore import *
 import popt, ppre, plearn, preport
@@ -60,23 +60,49 @@ def conv(a):
 def host_has_native():
     return platform.machine() in ('x86_64', 'AMD64') and sys.platform.startswith('linux')
 
+class Native:
+    """Loads a verified module as x86-64 machine code in this process. Every call runs on a fresh 1 MiB-aligned stack
+    through the task runtime (compiler/rt/x86_64_task.asm), which also provides threads. Static regions are zeroed
+    memory owned by this object; mmio regions are simulated device memory here (a kernel maps the real addresses)."""
+    def __init__(self, mod, back=None):
+        import px86, prt
+        self.mod, info = mod, verify(mod)
+        tb, self.toffs = prt.blob('x86_64_task')
+        self.tmm = mmap.mmap(-1, (len(tb) + 4095) // 4096 * 4096, prot=7); self.tmm[:len(tb)] = tb
+        self.tbase = ctypes.addressof(ctypes.c_char.from_buffer(self.tmm))
+        host = {'thread.spawn': self.tbase + self.toffs['spawn'], 'thread.join': self.tbase + self.toffs['join']}
+        code, self.offs = px86.compile_module(mod, info, host, 0, back, aligned_stack=True)
+        self.mm = mmap.mmap(-1, (len(code) + 4095) // 4096 * 4096, prot=7); self.mm[:len(code)] = code
+        self.base = ctypes.addressof(ctypes.c_char.from_buffer(self.mm))
+        self.regions = []
+        for r in mod.regions:
+            m = mmap.mmap(-1, (r.size + 4095) // 4096 * 4096, prot=3)          # page aligned, zeroed
+            self.regions.append(m)
+        for at, ri in px86.compile_module.regions:
+            self.mm[at:at + 8] = struct.pack('<Q', ctypes.addressof(ctypes.c_char.from_buffer(self.regions[ri])))
+        if TASK_FN in self.offs:
+            self.tmm[self.toffs['TASK']:self.toffs['TASK'] + 8] = struct.pack('<Q', self.base + self.offs[TASK_FN])
+        self.run_fn = ctypes.CFUNCTYPE(ctypes.c_int64, ctypes.c_void_p, ctypes.c_void_p)(self.tbase + self.toffs['run'])
+
+    def region(self, name):
+        return self.regions[self.mod.region(name)]
+
+    def call(self, name, raw):
+        f = self.mod.funcs[self.mod.func(name)]
+        flat, keep = [], []
+        for t, a in zip(f.params, raw):
+            if t == 'b':
+                c = (ctypes.c_char * max(len(a), 1))(); c.raw = bytes(a) + b'\0' * (max(len(a), 1) - len(a)); keep.append((c, a))
+                flat += [ctypes.addressof(c), len(a)]
+            else: flat.append(a & M64)
+        argv = (ctypes.c_uint64 * 6)(*(flat + [0] * (6 - len(flat))))
+        r = self.run_fn(self.base + self.offs[name], ctypes.addressof(argv))
+        for c, a in keep: a[:] = c.raw[:len(a)]
+        return r
+
+
 def run_native(mod, name, raw, back):
-    import px86
-    info = verify(mod)
-    sp = mmap.mmap(-1, 4096, prot=7); sp[:4] = b'\x48\x89\xE0\xC3'
-    cur = ctypes.CFUNCTYPE(ctypes.c_int64)(ctypes.addressof(ctypes.c_char.from_buffer(sp)))()
-    code, offs = px86.compile_module(mod, info, {}, cur - 4_000_000, back)
-    mm = mmap.mmap(-1, (len(code) + 4095) // 4096 * 4096, prot=7); mm[:len(code)] = code
-    base = ctypes.addressof(ctypes.c_char.from_buffer(mm)); f = mod.funcs[mod.func(name)]
-    at, flat, keep = [], [], []
-    for t, a in zip(f.params, raw):
-        if t == 'b':
-            c = (ctypes.c_char * max(len(a), 1))(); c.raw = bytes(a) + b'\0' * (max(len(a), 1) - len(a)); keep.append((c, a))
-            at += [ctypes.c_void_p, ctypes.c_int64]; flat += [ctypes.addressof(c), len(a)]
-        else: at.append(ctypes.c_int64); flat.append(a)
-    r = ctypes.CFUNCTYPE(ctypes.c_int64, *at)(base + offs[name])(*flat)
-    for c, a in keep: a[:] = c.raw[:len(a)]
-    return r
+    return Native(mod, back).call(name, raw)
 
 FMT_OPEN = ('loop', 'if', 'for', 'while', 'switch', 'fn', 'struct', 'enum')
 def fmt(text):
@@ -105,9 +131,10 @@ def main(argv):
     if cmd == 'targets':
         print(f'host: {platform.machine()} {sys.platform}')
         print('backends:\n  vm        portable reference interpreter (everywhere Python runs)\n  x86_64    native code, tested on this host: ' + ('yes' if host_has_native() else 'no (host is not Linux x86-64)'))
-        print('  aarch64   native code, cross-compiled; tested under QEMU user-mode (no host calls yet)')
+        print('  aarch64   native code, cross-compiled; tested under QEMU user-mode (no host calls or threads yet)')
+        print('  riscv64   native code (RV64GC), cross-compiled; tested under QEMU user-mode (no host calls or threads yet)')
         print('  portable  PTH1 binary: verified again at load, then compiled for whatever machine loads it')
-        print('not yet: riscv64, x86-32, arm32, wasm')
+        print('not yet: x86-32, arm32, wasm')
         return 0
     if cmd == 'dp':
         import dp
@@ -169,17 +196,18 @@ def main(argv):
         out = opt('-o'); tgt = opt('--target', 'portable')
         if not out: print('build needs -o OUT'); return 1
         if tgt == 'portable':
-            open(out, 'wb').write(encode(mod)); print(f'wrote {out}: {len(encode(mod))} bytes (PTH1, portable)')
-        elif tgt == 'x86_64':
-            import px86
-            code, offs = px86.compile_module(mod, verify(mod), {}, 0, info['back'])
-            open(out, 'wb').write(code); open(out + '.map', 'w').write(''.join(f'fn {n} {o}\n' for n, o in offs.items()) + ''.join(f'limit {o}\n' for o in px86.compile_module.patches))
-            open(out + '.pbin', 'wb').write(encode(mod)); print(f'wrote {out}: {len(code)} bytes x86-64 + {out}.map + {out}.pbin (portable)')
-        elif tgt == 'aarch64':
-            import pa64
-            code, offs = pa64.compile_module(mod, verify(mod), stack_limit=0)
-            open(out, 'wb').write(code); open(out + '.map', 'w').write(''.join(f'fn {n} {o}\n' for n, o in offs.items()) + ''.join(f'limit {o}\n' for o in pa64.compile_module.patches))
-            open(out + '.pbin', 'wb').write(encode(mod)); print(f'wrote {out}: {len(code)} bytes aarch64 + {out}.map + {out}.pbin (portable)')
+            open(out, 'wb').write(encode(mod)); print(f'wrote {out}: {len(encode(mod))} bytes ({encode(mod)[:4].decode()}, portable)')
+        elif tgt in ('x86_64', 'aarch64', 'riscv64'):
+            import px86, pa64, prv64
+            if tgt == 'x86_64':
+                be = px86; code, offs = px86.compile_module(mod, verify(mod), {}, 0, info['back'])
+            else:
+                be = pa64 if tgt == 'aarch64' else prv64; code, offs = be.compile_module(mod, verify(mod), stack_limit=0)
+            regs = getattr(be.compile_module, 'regions', [])
+            open(out, 'wb').write(code)
+            open(out + '.map', 'w').write(''.join(f'fn {n} {o}\n' for n, o in offs.items()) + ''.join(f'limit {o}\n' for o in be.compile_module.patches)
+                                          + ''.join(f'region {o} {mod.regions[r].size} {mod.regions[r].kind} {mod.regions[r].base:#x}\n' for o, r in regs))
+            open(out + '.pbin', 'wb').write(encode(mod)); print(f'wrote {out}: {len(code)} bytes {tgt} + {out}.map + {out}.pbin (portable)')
         else:
             print(f'unknown target {tgt!r}; see: p targets'); return 1
         return 0

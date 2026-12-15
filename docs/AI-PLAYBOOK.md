@@ -1,8 +1,8 @@
-# P AI playbook: recipes, patterns and mistakes
+# P-Type AI playbook: recipes, patterns and mistakes
 
 Every `p` block in this file is compiled and verified by `python3 tests/test_docs.py`; lines starting `;; expect` are executed.
 
-## 1. The shape of a P function
+## 1. The shape of a P-Type function
 Declare outputs and accumulators first, loop second, return last. Keep one idea per line.
 
 ```p
@@ -54,7 +54,7 @@ endfn
 Assign `r` before the loop (a value created inside a block is gone after `end`).
 
 ## 4. Writing output
-P has no allocation. The caller passes the output buffer.
+P-Type has no allocation. The caller passes the output buffer.
 
 ```p
 fn to_upper src:buf dst:buf -> i64       ; returns bytes written
