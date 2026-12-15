@@ -39,7 +39,7 @@ anti-aliased edges and lets the shadow and the lens use the same geometry.
 
 In P-Type (any target, including bare metal):
 
-```p
+```text
 call fx_init 1024 640
 call fx_rect 50 60 430 300 16          ; where, and the corner radius
 call fx_shadow fb 10 22 150            ; offset, spread, darkness

@@ -186,7 +186,7 @@ def analyse(mod, f):
     return saves, nochk
 
 
-OPTS = dict(wbase=10, elide=True, pref='auto')       # backend knobs; the self-tuner searches these per function
+OPTS = dict(wbase=10, elide=True, pref='auto', wrap=True, split=False)       # backend knobs; the self-tuner searches these per function
 
 
 class FnGen:
@@ -745,13 +745,78 @@ class FnGen:
         free.sort(key=order)                                  # with calls prefer callee-saved regs, without prefer caller-saved
         rest = sorted((sl for sl in slots if sl >= nparam), key=lambda sl: (sl not in bufslots, -weight.get(sl, 0), sl))
         self.spill_disp = {}
+        crossing = set()
+        inloop, d_ = set(), 0
+        for j, ins in enumerate(body):
+            if ins[0] == 'loop': d_ += 1
+            if d_: inloop.add(j)
+            if ins[0] == 'end' and d_ and any(b[0] == 'loop' for b in body[:0]): pass
+        lp = []
+        for j, ins in enumerate(body):                        # which instructions sit inside a loop
+            if ins[0] in ('loop', 'if'): lp.append(ins[0])
+            elif ins[0] == 'end': lp.pop()
+            if 'loop' in lp: inloop.add(j)
+            else: inloop.discard(j)
+        for i_, sv in self.saves.items():
+            if i_ in inloop:
+                crossing |= sv; continue
+            killed, depth, live = set(), 0, set()             # straight scan: read before written => live across the call
+            for ins in body[i_ + 1:]:
+                live |= (reads(ins, self.mod) - killed)
+                if ins[0] in ('if', 'loop'): depth += 1
+                elif ins[0] == 'end': depth -= 1
+                if depth < 0: depth = 0
+                if depth == 0 and ins[0] not in ('else', 'end'):
+                    killed |= writes(ins)
+                if ins[0] in ('ret', 'trap') and depth == 0: break
+            crossing |= (live & sv)
+        split = self.opts.get('split', False) and pref == 'auto'
         for sl in rest:
-            if free:
+            if free and split:
+                # a value live across a call wants a callee-saved register; one that is not wants a caller-saved one,
+                # so it costs no push/pop in the prologue (this is what makes short recursive functions cheap)
+                want_callee = sl in crossing
+                pick = next((r for r in free if (r not in CALLER_SAVED) == want_callee), free[0])
+                free.remove(pick)
+                self.home[sl] = pick
+            elif free:
                 self.home[sl] = free.pop(0)
             elif sl in bufslots:
                 raise PError(f"fn {f.name}: too many live bufs for the register file")
             else:
                 self.spill_disp[sl] = -8 * (len(self.spill_disp) + 1)
+
+    def early_exit(self):
+        """Shrink-wrapping: a function that starts with `if cc a b / ret x / end` on its integer parameters
+        tests that before saving registers or checking the stack, so the early return (often half of all
+        calls, as in recursion) costs a compare, a branch and ret. The path makes no call and touches no
+        callee-saved register, so the stack check and the saves are not needed on it."""
+        body, f = self.f.body, self.f
+        if not self.opts.get('wrap', True) or len(body) < 4:
+            return b''
+        if not (body[0][0] == 'if' and body[1][0] == 'ret' and body[2][0] == 'end'):
+            return b''
+        ints, sl = set(), 0
+        for t in f.params:
+            if t == 'i':
+                ints.add(sl)
+            sl += 2 if t == 'b' else 1
+        def okop(o, small):
+            if o is None: return True
+            if o[0] == 'r': return o[1] in ints
+            return o[0] == 'i' and (not small or i32(s64(o[1])))
+        _, cc, a, b = body[0]
+        if not (okop(a, False) and okop(b, True) and okop(body[1][1], False)):
+            return b''
+        saved, self.c = self.c, bytearray()
+        self.cmp(a, b)
+        tail = bytearray()
+        self.c, cmpb = tail, self.c
+        if body[1][1] is not None:
+            self.load(RAX, body[1][1])
+        tail += b'\xC3'
+        self.c = saved
+        return bytes(cmpb) + bytes([0x0F, 0x80 | CC[INV[cc]]]) + struct.pack('<i', len(tail)) + bytes(tail)
 
     def gen(self):
         f, body = self.f, self.f.body
@@ -761,7 +826,10 @@ class FnGen:
         self.allocate()
         blocks, has_call = [], any(i[0] in ('call', 'icall') for i in body)
         cache = {}                                          # staging reg -> spilled slot it currently mirrors
+        fast = self.early_exit()
         for i, ins in enumerate(body):
+            if fast and i < 3:
+                continue
             if ins[0] in ('loop', 'else', 'end'):
                 cache.clear()
             pre, ins, post = self.stage(ins)
@@ -903,6 +971,10 @@ class FnGen:
             self.limit_at = len(pro) + 2
             pro += rex(1, 0, 0, RAX) + bytes([0xB8]) + struct.pack('<Q', self.stack_limit & (2**64 - 1))
             pro += b'\x48\x39\xC4' + b'\x0F\x82' + struct.pack('<i', self.labels[self.TRAP])
+        if fast:                                              # shrink-wrapped early exit runs before the prologue
+            if self.limit_at is not None:
+                self.limit_at += len(fast)
+            pro = bytearray(fast) + pro
         # prologue length changes absolute call fixup offsets
         self.callfix = [(at + len(pro), t) for at, t in self.callfix]
         self.regfix = [(at + len(pro), t) for at, t in self.regfix]

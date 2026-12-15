@@ -847,7 +847,7 @@ def enc_op(o):
     if o[0] == 'r':
         return bytes([o[1]])
     v = o[1]
-    if 0 <= v <= 0xDE:
+    if 0 <= v <= 0xDD:                   # one byte 0x20..0xFD; 0xFE marks a buf operand, 0xFF a varint
         return bytes([0x20 + v])
     return b'\xFF' + uvar(((v << 1) ^ (v >> 63)) & M64)
 
