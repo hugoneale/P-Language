@@ -61,7 +61,9 @@ def reads(ins, mod):
     elif k == 'atom': r.update((ins[3], ins[3] + 1)); o(ins[4]); o(ins[5]); o(ins[6])
     elif k == 'io': o(ins[3]); o(ins[4])
     elif k == 'scall':
-        for a in ins[2]: o(a)
+        for a in ins[2]:
+            if a[0] == 'b': r.update((a[1], a[1] + 1))
+            else: o(a)
     elif k == 'vec':
         for b in ins[3]: r.update((b, b + 1))
         o(ins[4])
@@ -672,7 +674,10 @@ class FnGen:
         else: self.mov_rr(R15, self.R(nr[1]))
         saved = self.save_live(idx)
         regs = [7, 6, 2, 10, 8, 9]
-        self.par_move([(regs[j], src) for j, src in enumerate(self.flat_args(args[1:], ['i'] * (len(args) - 1)))])
+        flat = []
+        for o in args[1:]:
+            flat += [('r', self.R(o[1])), ('r', self.R(o[1] + 1))] if o[0] == 'b' else self.flat_args([o], ['i'])
+        self.par_move([(regs[j], src) for j, src in enumerate(flat)])
         self.mov_rr(RAX, R15)
         self.c += b'\x0F\x05'                                       # syscall
         self.restore_live(saved)
@@ -720,6 +725,9 @@ class FnGen:
                 for o, t_ in zip(ins[4], self.mod.sigs[ins[1]].params):
                     if t_ == 'b': bufslots.update((o[1], o[1] + 1))
             if k == 'region': bufslots.update((ins[1], ins[1] + 1))
+            if k == 'scall':
+                for a_ in ins[2]:
+                    if a_[0] == 'b': bufslots.update((a_[1], a_[1] + 1))
             if k == 'atom': bufslots.update((ins[3], ins[3] + 1))
             if k == 'vec':
                 for b_ in ins[3]: bufslots.update((b_, b_ + 1))

@@ -426,7 +426,10 @@ def _parse(src):
             j = 1 if k == 'syscall' else 3
             args = t[j:]
             if not 1 <= len(args) <= 7: raise PError(f"line {n}: syscall NR [up to 6 args]")
-            b.append(('scall', None if k == 'syscall' else target(t[0], 'i', n), [opnd(x, n) for x in args]))
+            ops = [('b', sym[x][0]) if (x in sym and sym[x][1] == 'b') else opnd(x, n) for x in args]   # a buf passes (ptr, len)
+            if ops[0][0] == 'b': raise PError(f"line {n}: the syscall number must be an integer")
+            if sum(2 if o[0] == 'b' else 1 for o in ops[1:]) > 6: raise PError(f"line {n}: syscall takes at most 6 argument registers (a buf uses 2)")
+            b.append(('scall', None if k == 'syscall' else target(t[0], 'i', n), ops))
         elif len(t) >= 3 and t[1] == '=' and t[2] in ('static', 'mmio'):
             if len(t) != 4: raise PError(f"line {n}: x = {t[2]} NAME")
             ri = mod.region(t[3])
@@ -624,6 +627,8 @@ def _verify_fn(mod, f, grant):
     snaps, kinds, live, maxs = [], [], [], max(st) + 1 if st else 0
 
     def need_i(i, o):
+        if o[0] not in ('r', 'i'):
+            err(i, "a buf operand is only allowed in syscall")
         if o[0] == 'r' and st.get(o[1]) != 'i':
             err(i, f"slot {o[1]} is not a defined integer")
     def need_b(i, sl):
@@ -776,9 +781,10 @@ def _verify_fn(mod, f, grant):
             _, d, args = ins
             if 'os' not in f.caps:
                 err(i, "syscall needs capability !os")
-            if not 1 <= len(args) <= 7:
+            if not 1 <= len(args) or sum(2 if o[0] == 'b' else 1 for o in args[1:]) > 6 or args[0][0] == 'b':
                 err(i, "syscall arity")
-            for o in args: need_i(i, o)
+            for o in args:
+                need_b(i, o[1]) if o[0] == 'b' else need_i(i, o)
             setdst(i, d, 'i')
         elif k == 'vec':
             _, op, d, bufs, x = ins
@@ -836,6 +842,8 @@ def rvar(buf, p):
 
 
 def enc_op(o):
+    if o[0] == 'b':
+        return bytes([0xFE, o[1]])
     if o[0] == 'r':
         return bytes([o[1]])
     v = o[1]
@@ -848,6 +856,8 @@ def dec_op(buf, p):
     b = buf[p]; p += 1
     if b < 0x20:
         return ('r', b), p
+    if b == 0xFE:
+        return ('b', buf[p]), p + 1
     if b == 0xFF:
         z, p = rvar(buf, p)
         return ('i', s64((z >> 1) ^ -(z & 1))), p
@@ -1236,7 +1246,7 @@ def run_vm(mod, name, args, host=None, fuel=10_000_000, depth_limit=200, hook=No
                 f_sc = host.get('__syscall__')
                 if f_sc is None:
                     raise PTrap("no system calls on this host")
-                r = f_sc(*[val(o) for o in a])
+                r = f_sc(*[R[o[1]] if o[0] == 'b' else val(o) for o in a])
                 if d is not None:
                     R[d] = (r or 0) & M64
             elif k == 'vec':

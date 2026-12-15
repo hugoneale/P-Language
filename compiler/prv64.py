@@ -336,7 +336,7 @@ class Gen:
             _, d, args = ins
             self.load(T2, args[0])
             saved = self.save_live(idx)
-            self.move_args(self.flat(args[1:], ['i'] * (len(args) - 1)))
+            self.move_args([x for o in args[1:] for x in ([('r', self.R(o[1])), ('r', self.R(o[1] + 1))] if o[0] == 'b' else self.flat([o], ['i']))])
             self.mov(17, T2)
             self.e(0x00000073)                                                    # ecall
             self.restore_and_result(saved, d)

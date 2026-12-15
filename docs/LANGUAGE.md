@@ -317,6 +317,10 @@ They **trap** if lengths differ, if the length is not a multiple of the element 
 ## Function pointers
 ```p
 sig unop i64 -> i64
+fn inc x:i64 -> i64
+  r = add x 1
+  ret r
+endfn
 fn apply h:i64 x:i64 -> i64
   r = icall unop h x          ; traps unless h names a function of type unop
   ret r
