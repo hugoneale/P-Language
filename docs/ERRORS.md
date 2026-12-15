@@ -1,6 +1,6 @@
 # Error and bug reporting modes
 
-P reports every problem, at compile time and at run time, with a stable error code, the original file and line, and as much extra detail as you ask for. You pick the detail with one setting, so an AI tool loop can ask for a lot, a CI log for a little, and a release build for almost nothing.
+P-Type reports every problem, at compile time and at run time, with a stable error code, the original file and line, and as much extra detail as you ask for. You pick the detail with one setting, so an AI tool loop can ask for a lot, a CI log for a little, and a release build for almost nothing.
 
 ## Levels
 

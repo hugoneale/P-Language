@@ -1,0 +1,3 @@
+#!/bin/sh
+# pc: the P-Type compiler written in P-Type (source selfhost/pc.p, binary bootstrap/pc-x86_64)
+exec "$(dirname "$0")/../bootstrap/pc-x86_64" "$@"

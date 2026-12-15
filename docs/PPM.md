@@ -1,4 +1,4 @@
-# ppm: the P package manager
+# ppm: the P-Type package manager
 
 ```text
 ppm init NAME                  new package: p.toml + src/lib.p
@@ -33,7 +33,7 @@ path = "../registry"      # or an http(s) URL; $PPM_REGISTRY overrides
 Using a package: `use acme_codec.base64` is not valid (names are identifiers); name packages with letters, digits and `_`: `use acme_codec.base64 as b64`. `p_modules/NAME/` holds the package's `src/` folder, and `use NAME` alone finds `p_modules/NAME/lib.p`.
 
 ## Why it is safe to install other people's code
-1. **Capabilities are checked at install time.** A P function can only call host functions it declares (`!io.log`), and callers must hold a superset. `ppm` scans every installed module for `!cap` use. If a package uses or declares a capability your project did not list under `allow`, the install is **refused** with the exact capability named. A pure package (no `!cap`) can never touch the outside world, whatever it contains.
+1. **Capabilities are checked at install time.** A P-Type function can only call host functions it declares (`!io.log`), and callers must hold a superset. `ppm` scans every installed module for `!cap` use. If a package uses or declares a capability your project did not list under `allow`, the install is **refused** with the exact capability named. A pure package (no `!cap`) can never touch the outside world, whatever it contains.
 2. **Hash pinning.** `p.lock` stores a sha256 per package (of the tarball for registry packages, of the file tree for path and git packages) plus a tree hash of what was installed. A changed registry tarball, a changed path dependency or an edited installed file is detected (`HASH MISMATCH`, `ppm verify`).
 3. **Immutable versions.** Publishing an existing version fails.
 4. **Publish gate.** `ppm publish` compiles and verifies every module and refuses if a capability is used but not declared.

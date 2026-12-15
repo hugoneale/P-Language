@@ -1,6 +1,6 @@
-# Evolving P: how to change the language when NeOS teaches you something
+# Evolving P-Type: how to change the language when NeOS teaches you something
 
-P is built so the language can move. The rules that make this cheap:
+P-Type is built so the language can move. The rules that make this cheap:
 
 1. **The semantics live in one small place.** `compiler/pcore.py`: parser, verifier, VM. Backends must agree with the VM; the tests enforce it.
 2. **New surface syntax is almost always a translation block.** Add a form to `ppre.py` (line-based, before parsing) or `expand_sugar` in `pcore.py` (after tokenising). It expands to existing IR, so the verifier and backends do not change and no new trust is added. `get`/`put`, `switch`, `table` and `for` were all added this way.
@@ -31,7 +31,7 @@ Write the failing test first (a program or a doc snippet with `;; expect`), make
 | Read-only data sections | `table` is a branch tree today; add a data segment to PTH1 and an `ldr` op |
 | Pointers to structs, linked data | indices into a `buf` today; a checked "handle" type if that becomes painful |
 | Threads, atomics, interrupts | capability-gated primitives; needs a memory-model decision |
-| Inline assembly / privileged ops for the kernel | host capabilities (`!cpu.csr`) implemented by the loader, so the verifier still sees only core P |
+| Inline assembly / privileged ops for the kernel | host capabilities (`!cpu.csr`) implemented by the loader, so the verifier still sees only core P-Type |
 | SIMD | vector ops in the IR, vectorising pass; biggest speed lever for matmul/sha |
 | Proof of the verifier | port the verifier rules to a proof assistant; it is ~250 lines |
 | dP: images, animation, text wrapping, grid | extend `dp.py`; HTML output already passes unknown CSS through |

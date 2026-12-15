@@ -1,4 +1,4 @@
-# P 4 language reference
+# P-Type 4 language reference
 
 ## Program structure
 A module is a list of top-level items in any order: `const`, `import`, `fn ... endfn`. `;` starts a comment. Commas count as spaces.
@@ -84,11 +84,11 @@ Out-of-bounds access, bad slice, divide by zero, `assert`, `trap`, and stack exh
 ## Binary form (PTH1)
 `encode(mod)` / `decode(bytes)`. Instructions are 1-4 bytes; blocks have no jump offsets; calls name function indices. `decode` plus `verify` accept hostile input: anything else raises `PError`.
 
-## What P does not have (yet)
+## What P-Type does not have (yet)
 Floating point, globals, a heap, function pointers, structs (use buf layouts), strings (use buf), threads, atomics, generics. Sixth-slot and larger parameter lists: pass a buf holding the data.
 
 ---
-# Part 2: everything added in P 5
+# Part 2: everything added in P-Type 5
 
 ## Floating point (f64)
 There is still only one scalar type. An `f64` is the 64-bit pattern of an IEEE double kept in an `i64` slot, so floats need no new type, no new calling convention and no new verifier rules. Float literals (`2.5`, `1e-3`, `3.0f`) assemble to those bits.
@@ -177,7 +177,7 @@ endfn
 `use a.b` looks in `p_modules/a/b.p`, then `./a/b.p`, then `std/`. A single name `use util` finds `./util.p` or `p_modules/util/lib.p`. Names in a module are reached as `alias.name`, constants as `alias.NAME`; names starting with `_` are private and refused from outside. Functions that are never reached from your own code are **tree-shaken** out of the build.
 
 ## design blocks
-`design ... enddesign` embeds dP (the design language) in a `.p` file. See `dP.md`. The block is not part of the P program; `p dp file.p` renders it, and the block can call the P functions in the same file.
+`design ... enddesign` embeds dP (the design language) in a `.p` file. See `dP.md`. The block is not part of the P-Type program; `p dp file.p` renders it, and the block can call the P-Type functions in the same file.
 
 ## Inlining
 `p build`/`p run` inline small straight-line integer functions (up to 14 instructions, no loops, no buffers) into their callers automatically. You never write `inline`.
@@ -268,7 +268,7 @@ A region is just a buf with a fixed address, so globals add no new kind of point
 | `cli` `sti` `hlt` | interrupts off/on, wait for interrupt (kernel mode only) |
 | `pause` `fence` | spin-wait hint; full memory barrier (no capability needed) |
 | `r = syscall NR A B ...` | a raw system call with up to 6 arguments; needs `!os` |
-A function without `!hw` cannot touch a device, and because a caller must hold every capability of its callees, neither can anything that calls it. In user mode `cli`/`hlt` fault; that is the CPU's rule, not P's.
+A function without `!hw` cannot touch a device, and because a caller must hold every capability of its callees, neither can anything that calls it. In user mode `cli`/`hlt` fault; that is the CPU's rule, not P-Type's.
 
 ## Atomics
 `x = aload B I`, `astore B I V`, `x = aadd B I V` (returns the old value), `x = axchg B I V`, `x = acas B I EXPECTED NEW` (returns the old value; it stored NEW if old = EXPECTED). All are 64-bit, sequentially consistent, use an element index (I counts 8-byte words), are bounds-checked, and **trap if the address is not 8-byte aligned**. Lowering: x86 `lock xadd`/`xchg`/`lock cmpxchg`; AArch64 LSE `ldaddal`/`swpal`/`casal` with `ldar`/`stlr` (ARMv8.1 or later); RISC-V `amoadd.d.aqrl`/`amoswap`/`amoor` and an `lr.d`/`sc.d` loop.
@@ -292,7 +292,7 @@ fn par s:buf -> i64 !thread
 endfn
 ```
 `spawn H ARG BUF` starts a real OS thread running the task behind handle H; `join` waits and returns its result. Spawning needs `!thread` plus every capability the task table can reach. Memory safety holds under races: a buf's pointer and length are immutable values, so a data race can give a wrong number but never an out-of-bounds access. Rules: every thread is joined before the call that started the program returns (structured concurrency, enforced by the runtime); joining an unknown or already joined thread traps; a trap in any thread stops the program.
-The runtime is `compiler/rt/x86_64_task.asm`: raw `clone`/`futex`/`mmap` system calls, no libc. Each P stack is a 1 MiB block aligned to 1 MiB, so the overflow check needs no thread-local storage. On the VM threads run to completion at `spawn` (a valid serialisation). Native threads are x86-64 only for now.
+The runtime is `compiler/rt/x86_64_task.asm`: raw `clone`/`futex`/`mmap` system calls, no libc. Each P-Type stack is a 1 MiB block aligned to 1 MiB, so the overflow check needs no thread-local storage. On the VM threads run to completion at `spawn` (a valid serialisation). Native threads are x86-64 only for now.
 
 ## Smaller number types
 Parameters, locals and returns can be `u8 u16 u32 i8 i16 i32`. A small value always holds its canonical 64-bit form and is re-normalised after every assignment, so arithmetic wraps exactly like C's `uint8_t`/`int16_t`:

@@ -1,4 +1,4 @@
-# P 4 internals
+# P-Type 4 internals
 
 ## Layers
 1. `pcore.py`: parser (with sugar expansion), IR, verifier, PTH1 encode/decode, reference VM.

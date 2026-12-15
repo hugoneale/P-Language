@@ -1,22 +1,49 @@
-# P brand
+# P-Type brand: light refracted through water
 
-Three colours, one shape: a faceted, isometric **P**.
+![P-Type logo](p-type-logo.png)
 
-| Role | Name | Hex | Use |
-|---|---|---|---|
-| Background | Paper | `#F7F8FA` | pages, cards sit on it in `#FFFFFF`, graphics |
-| Primary | Orange | `#FF7A1A` | the lit faces of the P, links, primary buttons, P's bars in charts |
-| Secondary | Slate | `#1B2230` | the shaded faces, all text, secondary buttons |
+**The idea.** On the floor of a pool, moving water bends sunlight into a shifting web of bright
+lines, called caustics. Glass splits white light into a rainbow. The P-Type mark is both: a glass
+P full of caustic light, throwing spectral rays into the dark. It stands for what the language does:
+it takes plain source and focuses it into exact machine code, and through dP it lets NeOS
+draw with light.
 
-The mark uses orange-to-red-to-yellow gradients (`#F2552C`, `#FFB11A`) only as *shading* of the orange faces; they are not extra brand colours. Red `#D9321E` appears in charts only to mark a bad result.
+**The mark is rendered by P-Type itself.** `brand/src/logo.p` is a P-Type program that uses the
+same effects library as NeOS (`lib/fx.p`). The self-hosted compiler builds it, and its output
+is the PNG. The letter is a signed distance field with a watery wobble. Inside are two caustic
+fields, the rim is lit, and the rays are dispersed, with red on one edge and violet on the
+other. `python3 brand/src/make_brand.py` rebuilds every brand image, including the animated
+mark (`docs/img/p-type-mark.gif`).
 
-## The mark
-An isometric P built from flat facets: a slate stem and bowl frame, orange faces catching the light, a hexagonal counter with an orange triangle in it. The stem, the frame and the lit faces are always in these roles: slate is structure, orange is light. Redrawn as SVG polygons (`p-mark.svg`) from the design Hugo supplied; the exact facet coordinates are in the file.
+## Name
 
-Files: `p-logo.svg` (mark, P, "PROGRAMMING LANGUAGE" on Paper), `p-mark.svg` (transparent mark), `p-wordmark.svg` (horizontal lockup), `favicon.svg`. PNG exports provided.
+- The language: **P-Type** (wordmark: `/type` under the mark, or `P/type` on one line).
+- The design language: **P-Type (dP)**, short form **dP**.
+- Files: `.p` for P-Type, `.dp` for dP.
 
-## Layout structure (site, docs, dP defaults)
-- 8 px grid; paddings 8, 16, 24. Max text width 720 px. Cards: white, radius 16.
-- One primary action (orange) and at most one secondary (slate) per view.
-- Typeface Inter, falling back to system sans-serif; code in the system monospace.
-- dP ships `--bg`, `--fg`, `--primary`, `--secondary` set to these colours.
+## Colours
+
+| role | colour | use |
+|---|---|---|
+| Night | `#05060D` | backgrounds; the mark always sits on near-black |
+| Glass | `#111832` | cards, panels, terminals (with a 1 px white edge at 8 % to 45 %) |
+| Ice | `#EEF2FF` | text |
+| Caustic cyan | `#7FDCFF` | the primary accent: links, highlights, P-Type in charts |
+| Coral | `#FF6B8B` | errors and bad results only |
+| Spectrum | `#FF5C7A → #FFD23F → #5DFF9B → #7FDCFF → #7D6BFF → #D36BFF` | rules, rays, never as flat fills |
+
+## Type
+
+Inter (Display Medium for the wordmark, Regular with wide tracking for "PROGRAMMING LANGUAGE"),
+JetBrains Mono for code. Both are open-source (SIL OFL).
+
+## Files
+
+| file | what |
+|---|---|
+| `p-type-logo.png` | mark, `/type` and PROGRAMMING LANGUAGE, 1024 x 1024 |
+| `p-type-mark.png`, `p-type-mark-256.png` | the glass P alone |
+| `p-type-glyph.png`, `favicon.png` | small sizes for headers and tabs |
+| `../docs/img/p-type-banner.png` | the GitHub banner |
+| `reference/caustic-p-concept.png` | the concept image Hugo supplied |
+| `src/logo.p`, `src/make_brand.py` | the sources: change the mark by changing the program |

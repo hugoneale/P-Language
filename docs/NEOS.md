@@ -1,13 +1,15 @@
-# Using P for NeOS
+# Using P-Type for NeOS
 
-## What P is ready to do today
+> **Status (P-Type 7).** NeOS is to be written fully in P-Type. Already in place: a compiler written in P-Type that rebuilds itself byte for byte (`selfhost/`); bootable kernels compiled by it, which enter 64-bit long mode on their own (`examples/bare/`); port I/O, device memory, interrupt control; threads and atomics; and the glass renderer that draws Aero, frost, liquid glass and caustic light from the first frame of boot (`lib/fx.p`, `docs/dP-effects.md`). Next for the kernel: interrupt handlers (IDT and an `iret` function form), memory above 4 GiB, a physical page allocator, and porting the optimiser and the other back ends into the self-hosted compiler.
+
+## What P-Type is ready to do today
 - Write pure, verified, memory-safe components (parsers, codecs, hashes, schedulers' data structures, filesystems' on-disk logic) that run unchanged on a VM, x86-64 and AArch64.
 - Load **untrusted** code safely: ship the PTH1 binary; the kernel verifies it, then compiles or interprets it. A module can only reach hardware through capabilities the kernel hands it.
 - Build UI with dP and render it either to HTML (hosted shell) or to an SVG/scene snapshot with dP's own layout engine (no browser).
 - Manage components with ppm, with capability review at install time.
 
 ## What is still missing for a kernel (be realistic)
-1. **A native loader.** The toolchain is Python. NeOS needs the verifier, decoder and one back end re-implemented in a systems language (C or P itself). The spec is small: `COMPILER-INTERNALS.md` + `tests/`. The bench loader (`bench/pith/loader.c`) shows the native side of loading. A self-hosted P compiler written in P is the natural milestone, and the test suite is the acceptance test.
+1. **A native loader.** The toolchain is Python. NeOS needs the verifier, decoder and one back end re-implemented in a systems language (C or P-Type itself). The spec is small: `COMPILER-INTERNALS.md` + `tests/`. The bench loader (`bench/pith/loader.c`) shows the native side of loading. A self-hosted P-Type compiler written in P-Type is the natural milestone, and the test suite is the acceptance test.
 2. **Heap, interrupts, threads, privileged instructions.** See `EVOLVING.md`. The intended design keeps all of these outside the language, as capabilities implemented by the loader.
 3. **RISC-V back end** and 32-bit targets.
 4. **Speed.** Within 1.0x to 3.2x of C today; acceptable for most services and drivers on the control path, not yet for a hot inner loop.
@@ -16,7 +18,7 @@
 | milestone | done when |
 |---|---|
 | M1 native verifier+decoder in C, passing `tests/` binaries | `stress.py` mutants rejected identically |
-| M2 x86-64 back end in P (self-host) | compiles `std/` and the benchmark kernels bit-identically to the Python one |
-| M3 capability table + first drivers (console, timer) as P modules | a P module prints through `!io.console` |
+| M2 x86-64 back end in P-Type (self-host) | compiles `std/` and the benchmark kernels bit-identically to the Python one |
+| M3 capability table + first drivers (console, timer) as P-Type modules | a P-Type module prints through `!io.console` |
 | M4 RISC-V back end | `tests/test_a64.py` equivalent passes on RISC-V under QEMU |
-| M5 dP shell on the framebuffer | `p dp` scene snapshot drawn by a P blitter |
+| M5 dP shell on the framebuffer | `p dp` scene snapshot drawn by a P-Type blitter |
