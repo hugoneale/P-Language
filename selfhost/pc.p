@@ -65,6 +65,22 @@ const K_UGT 0x746775
 const K_UGE 0x656775
 const K_MAIN 0x6e69616d
 const K_OS 0x736f
+const K_MMIO 0x6f696d6d
+const K_INB 0x626e69
+const K_INW 0x776e69
+const K_INL 0x6c6e69
+const K_OUTB 0x6274756f
+const K_OUTW 0x7774756f
+const K_OUTL 0x6c74756f
+const K_RDTSC 0x6373746472
+const K_CLI 0x696c63
+const K_STI 0x697473
+const K_HLT 0x746c68
+const K_PAUSE 0x6573756170
+const K_FENCE 0x65636e6566
+const K_HW 0x7768
+const K_TARGET 0x746567726174
+const K_BARE 0x65726162
 const K_IMPORT 0x74726f706d69
 ; ---------------------------------------------------------------- layout
 const CODEVA 0x400000
@@ -90,6 +106,9 @@ const VLAST 15
 const VFRAME 16
 const VINFN 17
 const VNCAP 18
+const VBARE 19
+const VCBASE 20
+const VDBASE 21
 static SRC 2097152
 static OUT 4194304
 static V 256
@@ -103,6 +122,7 @@ static BRK 65536
 static CFX 262144
 static CAP 1024
 static NUMB 64
+static MKIND 512
 
 ; ---------------------------------------------------------------- cells, errors
 fn vget k:i64 -> i64
@@ -1028,8 +1048,12 @@ fn const1 !os
   call vset VNCON k
 endfn
 
-fn static1 !os
+fn static1 mm:i64 !os
   nt = call vget VNTOK
+  if ne mm 0
+    call mmio1
+    ret
+  end
   if ne nt 3
     call die 29
   end
@@ -1090,7 +1114,8 @@ fn beginfn !os
   ; stack check: cmp rsp, [DATAVA] ; jae ok ; ud2
   call e1 72
   call e3 59 36 37
-  call e4 DATAVA
+  db = call vget VDBASE
+  call e4 db
   call skipud 131
   s = static SRC
   nt = call vget VNTOK
@@ -1225,7 +1250,97 @@ fn docall i:i64 -> i64 !os
   ret fi
 endfn
 
+fn needcap pv:i64 !os
+  cf = call vget VCURFN
+  mycap = call fget cf 6
+  ob = call capbit pv
+  x = and mycap ob
+  if eq x 0
+    call die 45
+  end
+endfn
+
+; x = inb|inw|inl PORT   (needs !hw)
+fn portin v:i64 !os
+  nt = call vget VNTOK
+  if ne nt 4
+    call die 46
+  end
+  call needcap K_HW
+  call opnd 3 2
+  if eq v K_INB
+    call e1 236
+    call e3 15 182 192
+  end
+  if eq v K_INW
+    call e1 102
+    call e1 237
+    call e3 15 183 192
+  end
+  if eq v K_INL
+    call e1 237
+  end
+  d = call target 0 0
+  call stslot 0 d
+endfn
+
+; outb|outw|outl PORT VALUE   (needs !hw)
+fn portout v:i64 !os
+  nt = call vget VNTOK
+  if ne nt 3
+    call die 47
+  end
+  call needcap K_HW
+  call opnd 1 2
+  call opnd 2 0
+  if eq v K_OUTB
+    call e1 238
+  end
+  if eq v K_OUTW
+    call e1 102
+    call e1 239
+  end
+  if eq v K_OUTL
+    call e1 239
+  end
+endfn
+
+; cli sti hlt (need !hw), pause fence; 1 if v was one of them
+fn sysop v:i64 -> i64 !os
+  r = 1
+  if eq v K_CLI
+    call needcap K_HW
+    call e1 250
+  else
+    if eq v K_STI
+      call needcap K_HW
+      call e1 251
+    else
+      if eq v K_HLT
+        call needcap K_HW
+        call e1 244
+      else
+        if eq v K_PAUSE
+          call e1 243
+          call e1 144
+        else
+          if eq v K_FENCE
+            call e3 15 174 240
+          else
+            r = 0
+          end
+        end
+      end
+    end
+  end
+  ret r
+endfn
+
 fn dosys i:i64 !os
+  bare = call vget VBARE
+  if ne bare 0
+    call die 48
+  end
   cf = call vget VCURFN
   mycap = call fget cf 6
   ob = call capbit K_OS
@@ -1471,10 +1586,26 @@ fn assign !os
     call stslot 2 d
     done = 1
   end
+  isst = 0
   if eq v K_STATIC
+    isst = 1
+  end
+  if eq v K_MMIO
+    isst = 2
+  end
+  if ne isst 0
     j = call findsta 3
     if lt j 0
       call die 52
+    end
+    mk = static MKIND
+    kind = ld8 mk j
+    kind = add kind 1
+    if ne kind isst
+      call die 52
+    end
+    if eq isst 2
+      call needcap K_HW
     end
     c = static STA
     b = mul j 4
@@ -1487,6 +1618,32 @@ fn assign !os
     call stslot 0 d
     call ldimm 0 sz
     d = add d 1
+    call stslot 0 d
+    done = 1
+  end
+  if eq v K_INB
+    call portin v
+    done = 1
+  end
+  if eq v K_INW
+    call portin v
+    done = 1
+  end
+  if eq v K_INL
+    call portin v
+    done = 1
+  end
+  if eq v K_RDTSC
+    if ne nt 3
+      call die 49
+    end
+    call needcap K_HW
+    call e1 15
+    call e1 49
+    call e1 72
+    call e3 193 226 32
+    call e3 72 9 208
+    d = call target 0 0
     call stslot 0 d
     done = 1
   end
@@ -1815,6 +1972,25 @@ fn stmt !os
     end
   end
   if eq h 0
+    if eq v K_OUTB
+      call portout v
+      h = 1
+    end
+    if eq v K_OUTW
+      call portout v
+      h = 1
+    end
+    if eq v K_OUTL
+      call portout v
+      h = 1
+    end
+  end
+  if eq h 0
+    if eq nt 1
+      h = call sysop v
+    end
+  end
+  if eq h 0
     if eq v K_ST8
       call store v
       h = 1
@@ -1864,6 +2040,63 @@ fn rewind
   call vset VLINE 0
 endfn
 
+; mmio NAME BASE SIZE: a buf over device memory at a fixed physical address
+fn mmio1 !os
+  mk = static MKIND
+  c = static STA
+  nt = call vget VNTOK
+  if ne nt 4
+    call die 29
+  end
+  k = call vget VNSTA
+  if uge k 500
+    call die 30
+  end
+  ba = call cval 2
+  x = call cval 3
+  if eq x 0
+    call die 31
+  end
+  if ugt x 0x40000000
+    call die 31
+  end
+  b = mul k 4
+  a = call tstart 1
+  st64 c b a
+  b = add b 1
+  n = call tlen 1
+  st64 c b n
+  b = add b 1
+  st64 c b ba
+  b = add b 1
+  st64 c b x
+  st8 mk k 1
+  k = add k 1
+  call vset VNSTA k
+endfn
+
+; target bare: a bootable kernel image instead of a Linux program
+fn target1 !os
+  nt = call vget VNTOK
+  if ne nt 2
+    call die 85
+  end
+  v = call tv 1
+  if ne v K_BARE
+    call die 85
+  end
+  k = call vget VNSTA
+  f = call vget VNFN
+  k = or k f
+  if ne k 0
+    call die 86
+  end
+  call vset VBARE 1
+  call vset VCBASE 0x100000
+  call vset VDBASE 0x200000
+  call vset VDATA 0x248000
+endfn
+
 fn pass1 !os
   call rewind
   loop
@@ -1883,7 +2116,13 @@ fn pass1 !os
       call const1
     end
     if eq v K_STATIC
-      call static1
+      call static1 0
+    end
+    if eq v K_MMIO
+      call static1 1
+    end
+    if eq v K_TARGET
+      call target1
     end
     if eq v K_IMPORT
       call die 82
@@ -1918,6 +2157,12 @@ fn pass2 !os
     if eq v K_STATIC
       h = 1
     end
+    if eq v K_MMIO
+      h = 1
+    end
+    if eq v K_TARGET
+      h = 1
+    end
     if eq h 0
       inf = call vget VINFN
       if eq inf 0
@@ -1933,14 +2178,132 @@ fn pass2 !os
 endfn
 
 ; _start: limit = rsp - 7 MiB; exit(main())
+; bare machine entry, after the 32-byte multiboot header. The loader leaves us in 32-bit protected mode:
+; build identity page tables for the first 4 GiB (2 MiB pages), enable long mode, load a 64-bit GDT,
+; then set the stack and its limit and call main. Memory at DATA: [0] stack limit, +0x1000 PML4,
+; +0x2000 PDPT, +0x3000..+0x6fff four page directories, +0x8000..+0x48000 the 256 KiB stack, then statics.
+fn startbare
+  d = call vget VDBASE
+  cb = call vget VCBASE
+  call e1 250
+  call e1 188
+  x = add d 0x48000
+  call e4 x
+  call e1 191
+  x = add d 0x1000
+  call e4 x
+  call e1 199
+  call e1 7
+  x = add d 0x2003
+  call e4 x
+  call e1 191
+  x = add d 0x2000
+  call e4 x
+  call e1 199
+  call e1 7
+  x = add d 0x3003
+  call e4 x
+  call e3 199 71 8
+  x = add d 0x4003
+  call e4 x
+  call e3 199 71 16
+  x = add d 0x5003
+  call e4 x
+  call e3 199 71 24
+  x = add d 0x6003
+  call e4 x
+  call e1 191
+  x = add d 0x3000
+  call e4 x
+  call e1 184
+  call e4 0x83
+  call e1 185
+  call e4 2048
+  call e1 137
+  call e1 7
+  call e1 5
+  call e4 0x200000
+  call e3 131 199 8
+  call e1 73
+  call e1 117
+  call e1 243
+  call e3 15 32 224
+  call e3 131 200 32
+  call e3 15 34 224
+  call e1 184
+  x = add d 0x1000
+  call e4 x
+  call e3 15 34 216
+  call e1 185
+  call e4 0xc0000080
+  call e1 15
+  call e1 50
+  call e1 13
+  call e4 0x100
+  call e1 15
+  call e1 48
+  call e3 15 32 192
+  call e1 13
+  call e4 0x80000001
+  call e3 15 34 192
+  call e3 15 1 21
+  pg = call here
+  call e4 0
+  call e1 234
+  pj = call here
+  call e4 0
+  call e1 8
+  call e1 0
+  gdt = call here
+  call e8 0
+  call e8 0x00af9a000000ffff
+  call e8 0x00cf92000000ffff
+  gr = call here
+  call e1 23
+  call e1 0
+  x = add cb gdt
+  call e4 x
+  x = add cb gr
+  call put32 pg x
+  lm = call here
+  x = add cb lm
+  call put32 pj x
+  call e1 102
+  call e3 184 16 0
+  call e1 142
+  call e1 216
+  call e1 142
+  call e1 192
+  call e1 142
+  call e1 208
+  call e1 142
+  call e1 224
+  call e1 142
+  call e1 232
+  call e3 72 199 196
+  x = add d 0x48000
+  call e4 x
+  call e1 72
+  call e3 199 4 37
+  call e4 d
+  x = add d 0x9000
+  call e4 x
+endfn
+
 fn start !os
-  call e3 72 137 224
-  call e1 72
-  call e1 45
-  call e4 0x700000
-  call e1 72
-  call e3 137 4 37
-  call e4 DATAVA
+  bare = call vget VBARE
+  if ne bare 0
+    call startbare
+  else
+    call e3 72 137 224
+    call e1 72
+    call e1 45
+    call e4 0x700000
+    call e1 72
+    call e3 137 4 37
+    db = call vget VDBASE
+    call e4 db
+  end
   call e1 232
   h = call here
   call e4 0
@@ -1969,12 +2332,20 @@ fn start !os
     call die 91
   end
   call addcfx h mi
-  call e1 137
-  call e1 199
-  call e1 184
-  call e4 60
-  call e1 15
-  call e1 5
+  if ne bare 0
+    ; main returned: interrupts off, halt forever
+    call e1 250
+    call e1 244
+    call e1 235
+    call e1 252
+  else
+    call e1 137
+    call e1 199
+    call e1 184
+    call e4 60
+    call e1 15
+    call e1 5
+  end
 endfn
 
 fn fixcalls !os
@@ -1993,7 +2364,32 @@ fn fixcalls !os
   end
 endfn
 
-fn elfhdr
+; multiboot (a.out kludge) header: the loader copies the file to CBASE, zeroes up to the end of the statics, jumps to CBASE+32
+fn mbhdr !os
+  n = call vget VCODE
+  if ugt n 0xff000
+    call die 94
+  end
+  cb = call vget VCBASE
+  data = call vget VDATA
+  call put32 0 0x1badb002
+  call put32 4 0x00010000
+  call put32 8 0xe4514ffe
+  call put32 12 cb
+  call put32 16 cb
+  x = add cb n
+  call put32 20 x
+  call put32 24 data
+  x = add cb 32
+  call put32 28 x
+endfn
+
+fn elfhdr !os
+  bare = call vget VBARE
+  if ne bare 0
+    call mbhdr
+    ret
+  end
   n = call vget VCODE
   data = call vget VDATA
   dsz = sub data DATAVA
@@ -2049,9 +2445,15 @@ endfn
 
 fn main -> i64 !os
   call vset VDATA 0x10000010
-  call vset VCODE HDR
+  call vset VCBASE CODEVA
+  call vset VDBASE DATAVA
   call readall
   call pass1
+  call vset VCODE HDR
+  bare = call vget VBARE
+  if ne bare 0
+    call vset VCODE 32
+  end
   call start
   call pass2
   call fixcalls

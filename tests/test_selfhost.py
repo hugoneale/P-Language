@@ -303,6 +303,14 @@ BAD = {
  'duplicate function': 'fn main -> i64\n  ret 0\nendfn\nfn main -> i64\n  ret 0\nendfn\n',
  'too many parameter slots': 'fn g a:buf b:buf c:buf d:i64 -> i64\n  ret d\nendfn\nfn main -> i64\n  ret 0\nendfn\n',
 }
+BAD.update({
+ 'port I/O without !hw': 'fn main -> i64\n  outb 0xe9 65\n  ret 0\nendfn\n',
+ 'hlt without !hw': 'fn main -> i64\n  hlt\n  ret 0\nendfn\n',
+ 'mmio without !hw': 'mmio V 0xb8000 4000\nfn main -> i64\n  v = mmio V\n  ret 0\nendfn\n',
+ 'static used as mmio': 'static S 8\nfn main -> i64 !hw\n  v = mmio S\n  ret 0\nendfn\n',
+ 'syscall in a bare kernel': 'target bare\nfn main -> i64 !os\n  x = syscall 39\n  ret x\nendfn\n',
+ 'target after code': 'static S 8\ntarget bare\nfn main -> i64\n  ret 0\nendfn\n',
+})
 for what, prog in BAD.items():
     rc, out, err = compile_with(SEED, prog)
     check(rc == 1 and out == b'' and err.startswith('pc: error'), 'reject %s: rc %d %r' % (what, rc, err))
@@ -322,5 +330,17 @@ for what, prog in TRAPS.items():
     rc, out = run_elf(elf)
     check(rc == -4, 'traps (SIGILL) on %s: rc %d' % (what, rc))
 
-print('selfhost: %d checks ok (fixpoint, %d programs, %d fuzz cases of which %d trap, %d rejections, %d traps)' % (
-    ok, len(CASES), NF, traps, len(BAD), len(TRAPS)))
+# 5. a bare-metal kernel: multiboot, its own switch to long mode, VGA text, port I/O, then QEMU power-off with the result
+import shutil
+booted = 'skipped (no qemu-system-x86_64)'
+if shutil.which('qemu-system-x86_64'):
+    rc, img, err = compile_with(SEED, open(os.path.join(ROOT, 'examples', 'bare', 'hello_kernel.p')).read())
+    check(rc == 0 and img[:4] == bytes.fromhex('02b0ad1b'), 'kernel image with a multiboot header ' + err)
+    kp = os.path.join(TMP, 'k.bin'); open(kp, 'wb').write(img)
+    r = subprocess.run(['qemu-system-x86_64', '-kernel', kp, '-debugcon', 'stdio', '-device', 'isa-debug-exit,iobase=0xf4,iosize=4',
+                        '-display', 'none', '-no-reboot'], capture_output=True, timeout=60)
+    check(r.returncode == (55 << 1 | 1) and r.stdout == b'Hello from P-Type\n', 'kernel boots in QEMU: rc %d %r' % (r.returncode, r.stdout))
+    booted = 'booted in QEMU'
+
+print('selfhost: %d checks ok (fixpoint, %d programs, %d fuzz cases of which %d trap, %d rejections, %d traps, kernel %s)' % (
+    ok, len(CASES), NF, traps, len(BAD), len(TRAPS), booted))
