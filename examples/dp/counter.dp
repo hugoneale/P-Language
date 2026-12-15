@@ -1,0 +1,32 @@
+// A counter, in dP. Colours come from the P brand: ink, mint, coral.
+:root { --bg: #0D1117; --fg: #E6EDF3; --primary: #3DF2C8; --secondary: #FF6B4A; --card: #161B22; }
+
+state count = 0
+state name = "world"
+
+fn bump(n) { count += n }
+
+col.page { padding: 24; gap: 16; width: 100% }
+.card { bg: var(--card); radius: 16; padding: 20; gap: 12 }
+.title { size: 24; weight: 700; color: var(--primary) }
+.btn { bg: var(--primary); color: var(--bg); weight: 600; padding: 10 20; radius: 10 }
+.btn.alt { bg: var(--secondary) }
+.btn:hover { opacity: 0.85 }
+@media (max-width: 400) { .card { padding: 12 } }
+
+view {
+  col.page {
+    col.card {
+      text.title "Hello, {name}"
+      text "Clicked {count} times"
+      progress value=(count) max=10
+      row s="gap: 8" {
+        button.btn "+1" on click { bump(1) }
+        spacer
+        button.btn.alt "Reset" on click { count = 0 }
+      }
+      if count >= 5 { text "That is a lot of clicking" }
+      for i in 0..count { text "dot {i}" }
+    }
+  }
+}

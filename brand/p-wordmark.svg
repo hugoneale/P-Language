@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 320" width="960" height="320" role="img" aria-label="P language">
+  <rect width="960" height="320" rx="48" fill="#0D1117"/>
+  <g transform="translate(-40 -8) scale(0.78)">
+  <path d="M182 368 V144 H272 A80 80 0 0 1 272 304 H182" fill="none" stroke="#3DF2C8" stroke-width="64" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="272" cy="224" r="26" fill="#FF6B4A"/>
+  </g>
+  <text x="320" y="170" font-family="Inter, system-ui, sans-serif" font-size="92" font-weight="700" fill="#3DF2C8" letter-spacing="-2">P language</text>
+  <circle cx="331" cy="224" r="9" fill="#FF6B4A"/>
+  <text x="352" y="233" font-family="Inter, system-ui, sans-serif" font-size="28" font-weight="500" fill="#E6EDF3" opacity="0.8">written by AI, trusted by machines</text>
+</svg>

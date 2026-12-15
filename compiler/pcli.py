@@ -1,0 +1,171 @@
+#!/usr/bin/env python3
+"""p: the P toolchain.
+  p check FILE [--json]                 preprocess, parse, verify; --json gives machine-readable diagnostics for AI tools
+  p run FILE FN [ARG...] [--target T]   T = auto (default) | vm | x86_64. ARG: integer, float like 2.5f, s:TEXT, hex:BYTES, zero:N
+  p build FILE -o OUT [--target T]      T = portable (PTH1, default) | x86_64 | aarch64 ; add --no-inline --no-learn --keep-all
+  p ir FILE                             optimised IR
+  p fmt FILE [-w]                       canonical formatting of core P (indentation)
+  p tune FILE FN SPEC...                genetic search of compiler genes for FN, e.g. b:1000000 i:0 ; records into profiles.json
+  p targets                             show host, backends and what is tested
+  p dp FILE.dp [-o out.html|out.svg]    render a dP design file (see docs/dP.md)
+Exit code 0 = ok, 1 = rejected or trapped."""
+import sys, os, re, json, platform, ctypes, mmap
+HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
+from pcore import *
+import popt, ppre, plearn
+
+def front(path, inline=True, learn=True, keep_all=False):
+    src = open(path).read()
+    here = os.path.dirname(os.path.abspath(path)); root = ppre.project_root(here)
+    text, designs, deps = ppre.preprocess(src, root, search=[here], path=path)
+    mod = decode(encode(parse(text))); verify(mod)
+    if not keep_all: mod = ppre.shake(mod)
+    ninl = 0
+    if inline: mod, ninl = popt.inline(mod)
+    flags, back, srcs = plearn.plan(mod, use=learn)
+    mod = popt.optimize(mod, per_fn=flags); verify(mod)
+    return mod, dict(text=text, designs=designs, deps=deps, back=back, srcs=srcs, inlined=ninl)
+
+def diag(path, e):
+    msg = str(e); m = re.match(r'(?:fn \S+, )?line (\d+): (.*)', msg) or re.match(r'fn (\S+), instr (\d+): (.*)', msg)
+    d = dict(ok=False, error=msg)
+    try:
+        here = os.path.dirname(os.path.abspath(path)); text, _, _ = ppre.preprocess(open(path).read(), ppre.project_root(here), search=[here])
+        mm = re.match(r'line (\d+):', msg)
+        if mm:
+            ln = int(mm.group(1)); d['line'] = ln; d['source'] = text.splitlines()[ln - 1].strip()
+    except Exception: pass
+    hint = re.search(r"\(did you mean '([^']+)'\?\)|\((declare it[^)]*)\)", msg)
+    if hint: d['hint'] = hint.group(1) or hint.group(2)
+    return d
+
+def conv(a):
+    if a.startswith('s:'): return bytearray(a[2:].encode())
+    if a.startswith('hex:'): return bytearray.fromhex(a[4:])
+    if a.startswith('zero:'): return bytearray(int(a[5:]))
+    if re.fullmatch(r'-?\d+\.\d*([eE][-+]?\d+)?f?|-?\d+[eE][-+]?\d+f?', a):
+        import struct; return struct.unpack('<q', struct.pack('<d', float(a.rstrip('f'))))[0]
+    return int(a, 0)
+
+def host_has_native():
+    return platform.machine() in ('x86_64', 'AMD64') and sys.platform.startswith('linux')
+
+def run_native(mod, name, raw, back):
+    import px86
+    info = verify(mod)
+    sp = mmap.mmap(-1, 4096, prot=7); sp[:4] = b'\x48\x89\xE0\xC3'
+    cur = ctypes.CFUNCTYPE(ctypes.c_int64)(ctypes.addressof(ctypes.c_char.from_buffer(sp)))()
+    code, offs = px86.compile_module(mod, info, {}, cur - 4_000_000, back)
+    mm = mmap.mmap(-1, (len(code) + 4095) // 4096 * 4096, prot=7); mm[:len(code)] = code
+    base = ctypes.addressof(ctypes.c_char.from_buffer(mm)); f = mod.funcs[mod.func(name)]
+    at, flat, keep = [], [], []
+    for t, a in zip(f.params, raw):
+        if t == 'b':
+            c = (ctypes.c_char * max(len(a), 1))(); c.raw = bytes(a) + b'\0' * (max(len(a), 1) - len(a)); keep.append((c, a))
+            at += [ctypes.c_void_p, ctypes.c_int64]; flat += [ctypes.addressof(c), len(a)]
+        else: at.append(ctypes.c_int64); flat.append(a)
+    r = ctypes.CFUNCTYPE(ctypes.c_int64, *at)(base + offs[name])(*flat)
+    for c, a in keep: a[:] = c.raw[:len(a)]
+    return r
+
+FMT_OPEN = ('loop', 'if', 'for', 'while', 'switch', 'fn', 'struct', 'enum')
+def fmt(text):
+    out, d = [], 0
+    for line in text.splitlines():
+        code, _, com = line.partition(';'); t = code.strip()
+        if not t:
+            out.append(line.strip() and ('; ' + com.strip()) if com else ''); continue
+        k = t.split()[0]
+        if k in ('end', 'endfn', 'endswitch', 'enddesign'): d = max(0, d - 1)
+        if k in ('else', 'case', 'default'): ind = '  ' * max(0, d - 1)
+        else: ind = '  ' * d
+        if k == 'struct' and t.split()[-1] == 'end': pass
+        elif k == 'enum' and t.split()[-1] == 'end': pass
+        out.append(ind + t + (('   ; ' + com.strip()) if com.strip() else ''))
+        if k in FMT_OPEN and not (k in ('struct', 'enum') and t.split()[-1] == 'end'): d += 1
+    return '\n'.join(out) + '\n'
+
+def main(argv):
+    if not argv or argv[0] in ('-h', '--help', 'help'):
+        print(__doc__); return 0
+    cmd, rest = argv[0], argv[1:]
+    flag = lambda n: n in rest
+    def opt(n, d=None):
+        return rest[rest.index(n) + 1] if n in rest else d
+    if cmd == 'targets':
+        print(f'host: {platform.machine()} {sys.platform}')
+        print('backends:\n  vm        portable reference interpreter (everywhere Python runs)\n  x86_64    native code, tested on this host: ' + ('yes' if host_has_native() else 'no (host is not Linux x86-64)'))
+        print('  aarch64   native code, cross-compiled; tested under QEMU user-mode (no host calls yet)')
+        print('  portable  PTH1 binary: verified again at load, then compiled for whatever machine loads it')
+        print('not yet: riscv64, x86-32, arm32, wasm')
+        return 0
+    if cmd == 'dp':
+        import dp
+        return dp.main(rest)
+    if cmd == 'fmt':
+        t = fmt(open(rest[0]).read())
+        if flag('-w'): open(rest[0], 'w').write(t)
+        else: sys.stdout.write(t)
+        return 0
+    if not rest: print(__doc__); return 1
+    path = rest[0]
+    try:
+        mod, info = front(path, inline=not flag('--no-inline'), learn=not flag('--no-learn'), keep_all=flag('--keep-all'))
+    except (PError, OSError) as e:
+        if flag('--json'): print(json.dumps(diag(path, e)))
+        else: print(f'REJECTED: {e}')
+        return 1
+    if cmd == 'check':
+        n = sum(len(f.body) for f in mod.funcs)
+        if flag('--json'):
+            print(json.dumps(dict(ok=True, functions=[dict(name=f.name, params=f.params, ret=f.ret, caps=list(f.caps)) for f in mod.funcs], instructions=n, pth1_bytes=len(encode(mod)), inlined=info['inlined'], designs=len(info['designs']), gene_sources=info['srcs'])))
+        else:
+            print(f'OK: {len(mod.funcs)} fn, {len(mod.imports)} imports, {n} instructions, {len(encode(mod))} bytes as PTH1, {info["inlined"]} call sites inlined, {len(info["designs"])} dP blocks')
+        return 0
+    if cmd == 'ir':
+        for f in mod.funcs:
+            print(f'fn {f.name} params={f.params} ret={f.ret} caps={list(f.caps)}  genes: {info["srcs"][f.name]}')
+            for i, ins in enumerate(f.body): print(f'  {i:3d} {ins}')
+        return 0
+    if cmd == 'build':
+        out = opt('-o'); tgt = opt('--target', 'portable')
+        if not out: print('build needs -o OUT'); return 1
+        if tgt == 'portable':
+            open(out, 'wb').write(encode(mod)); print(f'wrote {out}: {len(encode(mod))} bytes (PTH1, portable)')
+        elif tgt == 'x86_64':
+            import px86
+            code, offs = px86.compile_module(mod, verify(mod), {}, 0, info['back'])
+            open(out, 'wb').write(code); open(out + '.map', 'w').write(''.join(f'fn {n} {o}\n' for n, o in offs.items()) + ''.join(f'limit {o}\n' for o in px86.compile_module.patches))
+            open(out + '.pbin', 'wb').write(encode(mod)); print(f'wrote {out}: {len(code)} bytes x86-64 + {out}.map + {out}.pbin (portable)')
+        elif tgt == 'aarch64':
+            import pa64
+            code, offs = pa64.compile_module(mod, verify(mod), stack_limit=0)
+            open(out, 'wb').write(code); open(out + '.map', 'w').write(''.join(f'fn {n} {o}\n' for n, o in offs.items()) + ''.join(f'limit {o}\n' for o in pa64.compile_module.patches))
+            open(out + '.pbin', 'wb').write(encode(mod)); print(f'wrote {out}: {len(code)} bytes aarch64 + {out}.map + {out}.pbin (portable)')
+        else:
+            print(f'unknown target {tgt!r}; see: p targets'); return 1
+        return 0
+    if cmd == 'tune':
+        name, spec = rest[1], rest[2:]
+        e = plearn.tune_fn(mod, name, spec)
+        db = [x for x in plearn.load() if x['hash'] != e['hash']] + [e]; plearn.save(db)
+        print(f"{name}: default {e['default_ms']} ms, tuned {e['tuned_ms']} ms, gain {e['gain']:+.1f}%, genes {e['genes'] or 'default'} (saved to profiles.json)")
+        return 0
+    if cmd == 'run':
+        name, raw = rest[1], [conv(a) for a in rest[2:] if not a.startswith('--') and a not in ('vm', 'auto', 'x86_64')]
+        tgt = opt('--target', 'auto')
+        if mod.func(name) is None:
+            print(f'REJECTED: no function {name!r}; have {[f.name for f in mod.funcs]}'); return 1
+        f = mod.funcs[mod.func(name)]
+        if len(raw) != len(f.params): print(f'REJECTED: {name} takes {len(f.params)} arguments, got {len(raw)}'); return 1
+        native = tgt == 'x86_64' or (tgt == 'auto' and host_has_native() and not mod.imports)
+        try:
+            if native: r = run_native(mod, name, raw, info['back'])
+            else: r = s64(run_vm(mod, name, [Buf(a) if isinstance(a, bytearray) else a & M64 for a in raw]) or 0) if f.ret else run_vm(mod, name, [Buf(a) if isinstance(a, bytearray) else a & M64 for a in raw])
+        except PTrap as e:
+            print(f'TRAP: {e}'); return 1
+        print('ok' if f.ret is None else r); return 0
+    print(__doc__); return 1
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))

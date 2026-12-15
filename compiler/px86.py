@@ -1,0 +1,702 @@
+"""P x86-64 backend (SysV). Input: verified module + verifier info. Output: raw machine code.
+
+Conventions: a per-function register allocator (weights = uses x 10^loop depth) gives each slot a register or a frame
+home; params keep their SysV registers; spilled slots are staged through r13/r14 per instruction. Params arrive in slots 0.. (SysV order), result in rax. Slots 0-7 are caller-saved (the caller
+pushes the live ones it still needs), slots 8-9 and r13-r15 are callee-saved. rax and r15 are scratch. Every buf access and
+slice is bounds-checked inline; every failure jumps to one ud2 per function.
+"""
+import struct
+from pcore import PError, s64, MAXREG
+
+RAX, RCX, RDX, RSP, R15 = 0, 1, 2, 4, 15
+ARG = [7, 6, 2, 1, 8, 9]                               # rdi rsi rdx rcx r8 r9: where params arrive, args are passed
+CALLER_SAVED = {7, 6, 2, 1, 8, 9, 10, 11}
+CALLEE_SAVED = [3, 12, 13, 14]                         # rbx r12 r13 r14
+STAGE = {100: 13, 101: 14}                             # r13, r14 stage spilled slots (10+) while an instruction runs
+CC = dict(p=0xA, eq=0x4, ne=0x5, lt=0xC, ge=0xD, le=0xE, gt=0xF, ult=0x2, uge=0x3, ule=0x6, ugt=0x7)
+INV = dict(eq='ne', ne='eq', lt='ge', ge='lt', gt='le', le='gt', ult='uge', uge='ult', ule='ugt', ugt='ule')
+FOPS = ('fadd', 'fsub', 'fmul', 'fdiv', 'fsqrt', 'itof', 'ftoi', 'feq', 'flt', 'fle')
+ALU_RR = dict(add=0x01, sub=0x29, and_=0x21, or_=0x09, xor=0x31)
+ALU_EXT = dict(add=0, or_=1, and_=4, sub=5, xor=6, cmp=7)
+i8 = lambda v: -128 <= v < 128
+i32 = lambda v: -2**31 <= v < 2**31
+
+
+def rex(w, r, x, b, force=False):
+    v = 0x40 | (w << 3) | ((r >> 3) << 2) | ((x >> 3) << 1) | (b >> 3)
+    return bytes([v]) if (v != 0x40 or force) else b''
+
+
+def modrm(mod, reg, rm):
+    return bytes([(mod << 6) | ((reg & 7) << 3) | (rm & 7)])
+
+
+# ---------------------------------------------------------------- analyses (run on verified IR in the backend,
+# never trusted from the binary): dead-save elimination and bounds-check elision.
+def reads(ins, mod):
+    k, r = ins[0], set()
+    def o(x):
+        if x is not None and x[0] == 'r':
+            r.add(x[1])
+    if k == 'set': o(ins[2])
+    elif k == 'alu': o(ins[3]); o(ins[4])
+    elif k == 'ld': r.update((ins[3], ins[3] + 1)); o(ins[4])
+    elif k == 'st': r.update((ins[2], ins[2] + 1)); o(ins[3]); o(ins[4])
+    elif k == 'len': r.update((ins[2], ins[2] + 1))
+    elif k == 'slice': r.update((ins[2], ins[2] + 1)); o(ins[3]); o(ins[4])
+    elif k in ('call', 'callh'):
+        sig = (mod.funcs if k == 'call' else mod.imports)[ins[1]]
+        for a, ty in zip(ins[3], sig.params):
+            r.update((a[1], a[1] + 1) if ty == 'b' else ((a[1],) if a[0] == 'r' else ()))
+    elif k in ('if', 'assert'): o(ins[2]); o(ins[3])
+    elif k == 'ret' and ins[1] is not None: o(ins[1])
+    return r
+
+
+def writes(ins):
+    k = ins[0]
+    if k in ('set', 'alu', 'ld', 'len', 'call', 'callh'):
+        d = {'set': 1, 'alu': 2, 'ld': 2, 'len': 1, 'call': 2, 'callh': 2}[k]
+        return {ins[d]} if ins[d] is not None else set()
+    if k == 'slice':
+        return {ins[1], ins[1] + 1}
+    return set()
+
+
+def block_ends(body):
+    end, els, stack = {}, {}, []
+    for i, ins in enumerate(body):
+        if ins[0] in ('loop', 'if'):
+            stack.append(i)
+        elif ins[0] == 'else':
+            els[stack[-1]] = i
+        elif ins[0] == 'end':
+            end[stack.pop()] = i
+    return end, els
+
+
+def analyse(mod, f):
+    """Returns (saves, nochk): per-call slots that must be saved, and ld/st indexes whose check is provably redundant."""
+    body = f.body
+    end, els = block_ends(body)
+    # enclosing loop range (outermost) per instruction, for liveness across back edges
+    outer, depth, start = {}, 0, None
+    for i, ins in enumerate(body):
+        if ins[0] == 'loop':
+            if depth == 0: start = i
+            depth += 1
+        if depth: outer[i] = start
+        if ins[0] == 'end' and any(body[j][0] == 'loop' and end[j] == i for j in end):
+            depth -= 1
+    saves = {}
+    for i, ins in enumerate(body):
+        if ins[0] in ('call', 'callh'):
+            lo = outer.get(i, i + 1)
+            lo_end = max([end[j] for j in end if j == outer.get(i, -1)] or [i])
+            used = set()
+            for j in range(i + 1, len(body)):
+                used |= reads(body[j], mod)
+            if i in outer:
+                for j in range(outer[i], lo_end + 1):
+                    used |= reads(body[j], mod)
+            saves[i] = used - ({ins[2]} if ins[2] is not None else set())
+    # bounds-check elision. alias[n] = (buf, k) means n == len(buf) >> k. safe[(i, buf)] = k means i <u len(buf) >> k,
+    # which covers any access whose element size is at most 8<<k bytes... i.e. element index i is in range for widths up to 1<<k... see need().
+    nochk, alias, safe, stack = set(), {}, {}, []
+
+    def kill(sl):
+        for x in [x for x in alias if x == sl or alias[x][0] == sl]:
+            del alias[x]
+        for p in [p for p in safe if sl == p[0] or sl + 1 == p[1] or sl == p[1]]:
+            del safe[p]
+
+    def diverges(a, b):
+        return b > a and body[b - 1][0] in ('break', 'cont', 'ret', 'trap')
+
+    def learn(idx, nref):
+        if idx[0] == 'r' and nref[0] == 'r' and nref[1] in alias:
+            buf, k = alias[nref[1]]
+            safe[(idx[1], buf)] = max(safe.get((idx[1], buf), -1), k)
+
+    def need(bits):
+        return {8: 0, 16: 1, 32: 2, 64: 3}[bits]
+
+    for i, ins in enumerate(body):
+        k = ins[0]
+        if k == 'loop':
+            for j in range(i, end[i] + 1):
+                for w_ in writes(body[j]):
+                    kill(w_)
+            stack.append((dict(alias), dict(safe)))
+        elif k == 'if':
+            stack.append((dict(alias), dict(safe)))
+            if ins[1] == 'ult':
+                learn(ins[2], ins[3])
+        elif k == 'else':
+            alias.clear(); safe.clear()
+            alias.update(stack[-1][0]); safe.update(stack[-1][1])
+        elif k == 'end':
+            alias.clear(); safe.clear()
+            a0, s0 = stack.pop()
+            alias.update(a0); safe.update(s0)
+            j0 = [j for j in end if end[j] == i][0]
+            for j in range(j0, i + 1):
+                for w_ in writes(body[j]):
+                    kill(w_)
+            if body[j0][0] == 'if' and j0 not in els and diverges(j0, i) and body[j0][1] == 'uge':
+                learn(body[j0][2], body[j0][3])
+        else:
+            if k == 'ld' and ins[4][0] == 'r' and safe.get((ins[4][1], ins[3]), -1) >= need(ins[1]) : nochk.add(i)
+            if k == 'st' and ins[3][0] == 'r' and safe.get((ins[3][1], ins[2]), -1) >= need(ins[1]): nochk.add(i)
+            new_alias = None
+            if k == 'len':
+                new_alias = (ins[1], (ins[2], 0))
+            elif k == 'alu' and ins[3][0] == 'r' and ins[3][1] in alias and ins[4][0] == 'i':
+                bf, k0 = alias[ins[3][1]]
+                v = ins[4][1]
+                if ins[1] == 'shr' and 0 <= v < 8:
+                    new_alias = (ins[2], (bf, k0 + v))
+                elif ins[1] == 'udiv' and v in (1, 2, 4, 8, 16, 32, 64, 128):
+                    new_alias = (ins[2], (bf, k0 + v.bit_length() - 1))
+            for w_ in writes(ins):
+                kill(w_)
+            if new_alias:
+                alias[new_alias[0]] = new_alias[1]
+    return saves, nochk
+
+
+OPTS = dict(wbase=10, elide=True, pref='auto')       # backend knobs; the self-tuner searches these per function
+
+
+class FnGen:
+    def __init__(self, mod, fi, info, host_addr, stack_limit, opts=None):
+        self.opts = dict(OPTS, **(opts or {}))
+        self.mod, self.f, self.fi = mod, mod.funcs[fi], fi
+        self.maxs, self.live = info
+        self.host_addr, self.stack_limit = host_addr, stack_limit
+        self.c = bytearray()
+        self.labels, self.fix, self.callfix = {}, [], []
+        self.n = 0
+        self.r15 = False
+        self.staged = False
+        self.TRAP, self.EPI = self.lab(), self.lab()
+
+    # -- plumbing
+    def lab(self):
+        self.n += 1
+        return self.n
+
+    def bind(self, l):
+        self.labels[l] = len(self.c)
+
+    def jmp(self, l):
+        self.c += b'\xE9\0\0\0\0'; self.fix.append((len(self.c) - 4, l))
+
+    def jcc(self, cc, l):
+        self.c += bytes([0x0F, 0x80 | CC[cc]]) + b'\0\0\0\0'; self.fix.append((len(self.c) - 4, l))
+
+    def R(self, slot):
+        return STAGE[slot] if slot >= 100 else self.home[slot]
+
+    # -- spilled slots (10+) live in the frame at [rbp - 8*(slot-9)]
+    def spill_ld(self, r, sl):
+        self.c += rex(1, r, 0, 5) + b'\x8B' + modrm(1, r, 5) + struct.pack('<b', self.spill_disp[sl])
+
+    def spill_st(self, sl, r):
+        self.c += rex(1, r, 0, 5) + b'\x89' + modrm(1, r, 5) + struct.pack('<b', self.spill_disp[sl])
+
+    def stage(self, ins):
+        """Rewrite an instruction so every operand is in a register: spilled slots are loaded into r13/r14 first
+        and a spilled destination is stored back afterwards. Returns (loads, ins, store)."""
+        k = ins[0]
+        rf = {'set': [2], 'alu': [3, 4], 'ld': [4], 'st': [3, 4], 'slice': [3, 4], 'if': [2, 3], 'assert': [2, 3], 'ret': [1]}.get(k, [])
+        df = {'set': 1, 'alu': 2, 'ld': 2, 'len': 1, 'call': 2, 'callh': 2}.get(k)
+        ins, pseudo = list(ins), {}
+        for f in rf:
+            o = ins[f]
+            if o is not None and o[0] == 'r' and o[1] in self.spill_disp:
+                if o[1] not in pseudo:
+                    pseudo[o[1]] = 100 + len(pseudo)
+                ins[f] = ('r', pseudo[o[1]])
+        post = None
+        if df is not None and ins[df] is not None and ins[df] in self.spill_disp:
+            sl = ins[df]
+            p = pseudo.get(sl) or next((q for q in (100, 101) if q not in pseudo.values()), 100)
+            ins[df] = p
+            post = (sl, p)
+        if pseudo or post:
+            self.staged = True
+        return [(p, sl) for sl, p in pseudo.items()], tuple(ins), post
+
+    def par_move(self, moves):
+        """moves: [(dst reg, ('r', reg) | ('i', v) | ('m', slot))]; resolves overlaps and cycles through rax."""
+        pend = [(d, s) for d, s in moves if not (s[0] == 'r' and s[1] == d)]
+        while pend:
+            srcs = {s[1] for _, s in pend if s[0] == 'r'}
+            for n, (d, s) in enumerate(pend):
+                if d not in srcs:
+                    if s[0] == 'r': self.mov_rr(d, s[1])
+                    elif s[0] == 'i': self.mov_imm(d, s[1])
+                    else: self.spill_ld(d, s[1])
+                    pend.pop(n)
+                    break
+            else:
+                d = pend[0][0]
+                self.mov_rr(RAX, d)
+                pend = [(dd, ('r', RAX) if (ss[0] == 'r' and ss[1] == d) else ss) for dd, ss in pend]
+
+    # -- instruction helpers
+    def mov_rr(self, d, s):
+        if d != s:
+            self.c += rex(1, s, 0, d) + b'\x89' + modrm(3, s, d)
+
+    def mov_imm(self, r, v):
+        v = s64(v)
+        if v == 0:
+            self.c += rex(0, r, 0, r) + b'\x31' + modrm(3, r, r)
+        elif 0 < v < 2**32:
+            self.c += rex(0, 0, 0, r) + bytes([0xB8 | (r & 7)]) + struct.pack('<I', v)
+        elif i32(v):
+            self.c += rex(1, 0, 0, r) + b'\xC7' + modrm(3, 0, r) + struct.pack('<i', v)
+        else:
+            self.c += rex(1, 0, 0, r) + bytes([0xB8 | (r & 7)]) + struct.pack('<q', v)
+
+    def load(self, r, o):                      # operand -> specific register
+        if o[0] == 'i':
+            self.mov_imm(r, o[1])
+        else:
+            self.mov_rr(r, self.R(o[1]))
+
+    def rop(self, o, scratch):                 # operand -> ('r', reg) | ('i', small int)
+        if o[0] == 'r':
+            return ('r', self.R(o[1]))
+        if i32(s64(o[1])):
+            return ('i', s64(o[1]))
+        if scratch == R15:
+            self.r15 = True
+        self.mov_imm(scratch, o[1])
+        return ('r', scratch)
+
+    def ri(self, ext, d, v):                   # op r/m64, imm
+        if i8(v):
+            self.c += rex(1, 0, 0, d) + b'\x83' + modrm(3, ext, d) + struct.pack('<b', v)
+        else:
+            self.c += rex(1, 0, 0, d) + b'\x81' + modrm(3, ext, d) + struct.pack('<i', v)
+
+    def push(self, r):
+        self.c += rex(0, 0, 0, r) + bytes([0x50 | (r & 7)])
+
+    def pop(self, r):
+        self.c += rex(0, 0, 0, r) + bytes([0x58 | (r & 7)])
+
+    def cmp(self, a, b):
+        if a[0] == 'i':
+            self.mov_imm(RAX, a[1]); ra = RAX
+        else:
+            ra = self.R(a[1])
+        bb = self.rop(b, R15)
+        if bb[0] == 'i':
+            self.ri(7, ra, bb[1])
+        else:
+            self.c += rex(1, bb[1], 0, ra) + b'\x39' + modrm(3, bb[1], ra)
+
+    # -- memory operand: [base + idx*w] (idx reg) or [base + imm]
+    def mem(self, opc, reg, base, idx, w, pre=b'', force=False, w64=0):
+        if idx[0] == 'r':
+            x = self.R(idx[1])
+            self.c += pre + rex(w64, reg, x, base, force) + opc + modrm(1, reg, 4)
+            self.c += bytes([({1: 0, 2: 1, 4: 2, 8: 3}[w] << 6) | ((x & 7) << 3) | (base & 7), 0])
+        else:
+            disp = idx[1] * w
+            self.c += pre + rex(w64, reg, 0, base, force) + opc
+            mod = 0 if (disp == 0 and base & 7 != 5) else (1 if i8(disp) else 2)
+            self.c += modrm(mod, reg, base & 7 if base & 7 != 4 else 4)
+            if base & 7 == 4:
+                self.c += b'\x24'
+            if mod == 1:
+                self.c += struct.pack('<b', disp)
+            elif mod == 2:
+                self.c += struct.pack('<i', disp)
+
+    def bounds(self, bufslot, idx, w):
+        """trap unless idx < len/w (unsigned)."""
+        ln = self.R(bufslot + 1)
+        k = {1: 0, 2: 1, 4: 2, 8: 3}[w]
+        if idx[0] == 'i':
+            need = (idx[1] + 1) * w
+            if need < 2**31:
+                self.ri(7, ln, need)                         # len >= (idx+1)*w, one compare
+                self.jcc('ult', self.TRAP)
+            else:
+                self.mov_rr(RAX, ln)
+                if k:
+                    self.c += rex(1, 0, 0, RAX) + b'\xC1' + modrm(3, 5, RAX) + bytes([k])
+                self.ri(7, RAX, idx[1])
+                self.jcc('ule', self.TRAP)
+        else:
+            x = self.R(idx[1])
+            if k == 0:
+                self.c += rex(1, ln, 0, x) + b'\x39' + modrm(3, ln, x)          # cmp idx, len
+            else:
+                self.mov_rr(RAX, ln)
+                self.c += rex(1, 0, 0, RAX) + b'\xC1' + modrm(3, 5, RAX) + bytes([k])
+                self.c += rex(1, RAX, 0, x) + b'\x39' + modrm(3, RAX, x)        # cmp idx, rax
+            self.jcc('uge', self.TRAP)
+
+    # -- floating point: f64 values are i64 bit patterns; SSE2 scalar ops in xmm0/xmm1
+    def movq_x(self, x, r):                              # movq xmmX, r64
+        self.c += b'\x66' + rex(1, x, 0, r) + b'\x0F\x6E' + modrm(3, x, r)
+
+    def falu(self, op, D, a, b):
+        self.load(RAX, a)
+        if op == 'itof':
+            self.c += b'\xF2' + rex(1, 0, 0, RAX) + b'\x0F\x2A' + modrm(3, 0, RAX)   # cvtsi2sd xmm0, rax
+            self.c += b'\x66' + rex(1, 0, 0, D) + b'\x0F\x7E' + modrm(3, 0, D)
+            return
+        self.movq_x(0, RAX)
+        if op == 'fsqrt':
+            self.c += b'\xF2\x0F\x51' + modrm(3, 0, 0)
+        elif op == 'ftoi':
+            self.c += b'\x66\x0F\x2E' + modrm(3, 0, 0)                            # ucomisd xmm0, xmm0 (NaN -> PF)
+            self.jcc('p', self.TRAP)
+            self.c += b'\xF2' + rex(1, RAX, 0, 0) + b'\x0F\x2C' + modrm(3, RAX, 0)   # cvttsd2si rax, xmm0
+            self.mov_imm(R15, -2**63)
+            self.c += rex(1, R15, 0, RAX) + b'\x39' + modrm(3, R15, RAX)            # cmp rax, r15
+            self.jcc('eq', self.TRAP)
+            self.mov_rr(D, RAX); return
+        else:
+            self.load(RAX, b); self.movq_x(1, RAX)
+            if op in ('fadd', 'fsub', 'fmul', 'fdiv'):
+                self.c += b'\xF2\x0F' + bytes([{'fadd': 0x58, 'fsub': 0x5C, 'fmul': 0x59, 'fdiv': 0x5E}[op]]) + modrm(3, 0, 1)
+            else:
+                if op == 'feq':
+                    self.c += b'\x66\x0F\x2E' + modrm(3, 0, 1)                    # ucomisd xmm0, xmm1
+                    self.c += b'\xB8\0\0\0\0' + b'\x0F\x94\xC0'                  # mov eax,0 ; sete al
+                    self.c += b'\x41\xBF\0\0\0\0'                              # mov r15d, 0 (keeps flags)
+                    self.c += b'\x41\x0F\x9B\xC7'                                  # setnp r15b
+                    self.c += b'\x44\x21\xF8'                                      # and eax, r15d
+                else:                                                                # b > a  /  b >= a, unordered -> false
+                    self.c += b'\x66\x0F\x2E' + modrm(3, 1, 0)                    # ucomisd xmm1, xmm0
+                    self.c += b'\xB8\0\0\0\0' + (b'\x0F\x97\xC0' if op == 'flt' else b'\x0F\x93\xC0')  # seta / setae al
+                self.mov_rr(D, RAX); return
+        if op in ('fadd', 'fsub', 'fmul', 'fdiv', 'fsqrt'):                          # canonical NaN: same bits on every architecture
+            self.c += b'\x66\x0F\x2E' + modrm(3, 0, 0) + b'\x7B\x0F'                 # ucomisd xmm0,xmm0 ; jnp +15
+            self.c += rex(1, 0, 0, RAX) + b'\xB8' + struct.pack('<Q', 0x7FF8000000000000)
+            self.c += b'\x66' + rex(1, 0, 0, RAX) + b'\x0F\x6E' + modrm(3, 0, RAX)
+        self.c += b'\x66' + rex(1, 0, 0, D) + b'\x0F\x7E' + modrm(3, 0, D)         # movq D, xmm0
+
+    # -- instructions
+    def alu(self, op, d, a, b):
+        D = self.R(d)
+        key = {'and': 'and_', 'or': 'or_'}.get(op, op)
+        if op in ('div', 'rem', 'udiv', 'urem'):
+            return self.divop(op, D, a, b)
+        ROT = {'shl': (4, 1, 63), 'shr': (5, 1, 63), 'sar': (7, 1, 63), 'rotl': (0, 1, 63), 'rotr': (1, 1, 63),
+               'rotl32': (0, 0, 31), 'rotr32': (1, 0, 31)}
+        if op in ROT:
+            ext, w, mask = ROT[op]
+            if b[0] == 'i':
+                self.load(D, a)
+                self.c += rex(w, 0, 0, D) + b'\xC1' + modrm(3, ext, D) + bytes([b[1] & mask])
+            else:
+                self.load(RAX, a)
+                self.push(RCX); self.mov_rr(RCX, self.R(b[1]))
+                self.c += rex(w, 0, 0, RAX) + b'\xD3' + modrm(3, ext, RAX)
+                self.pop(RCX); self.mov_rr(D, RAX)
+            return
+        if op in FOPS:
+            return self.falu(op, D, a, b)
+        if op in ('bswap32', 'bswap64'):
+            self.load(D, a)
+            self.c += rex(1 if op == 'bswap64' else 0, 0, 0, D) + b'\x0F' + bytes([0xC8 | (D & 7)])
+            return
+        if op == 'popcnt':
+            if a[0] == 'i':
+                self.mov_imm(RAX, a[1]); ra = RAX
+            else:
+                ra = self.R(a[1])
+            self.c += b'\xF3' + rex(1, D, 0, ra) + b'\x0F\xB8' + modrm(3, D, ra)
+            return
+        if op == 'and' and b[0] == 'i' and b[1] == 0xFFFFFFFF:        # x & 0xffffffff is a 32-bit mov
+            if a[0] == 'i':
+                self.mov_imm(D, a[1] & 0xFFFFFFFF)
+            else:
+                ra = self.R(a[1]); self.c += rex(0, ra, 0, D) + b'\x89' + modrm(3, ra, D)
+            return
+        comm = op != 'sub'
+        bb = self.rop(b, R15)
+        if bb[0] == 'r' and bb[1] == D and not (a[0] == 'r' and self.R(a[1]) == D):
+            if comm:                                   # d = d op a
+                a, bb = b, self.rop(a, R15)
+            else:                                      # sub with d == b: go through rax
+                self.load(RAX, a)
+                self.c += rex(1, D, 0, RAX) + b'\x29' + modrm(3, D, RAX)
+                self.mov_rr(D, RAX)
+                return
+        self.load(D, a)
+        if op == 'mul':
+            if bb[0] == 'r':
+                self.c += rex(1, D, 0, bb[1]) + b'\x0F\xAF' + modrm(3, D, bb[1])
+            elif i8(bb[1]):
+                self.c += rex(1, D, 0, D) + b'\x6B' + modrm(3, D, D) + struct.pack('<b', bb[1])
+            else:
+                self.c += rex(1, D, 0, D) + b'\x69' + modrm(3, D, D) + struct.pack('<i', bb[1])
+        elif bb[0] == 'r':
+            self.c += rex(1, bb[1], 0, D) + bytes([ALU_RR[key]]) + modrm(3, bb[1], D)
+        else:
+            self.ri(ALU_EXT[key], D, bb[1])
+
+    def divop(self, op, D, a, b):
+        self.r15 = True
+        signed = op in ('div', 'rem')
+        self.push(RDX)
+        self.load(R15, b)
+        self.c += b'\x4D\x85\xFF'                      # test r15, r15
+        self.jcc('eq', self.TRAP)
+        self.load(RAX, a)
+        if signed:
+            gen, done = self.lab(), self.lab()
+            self.c += b'\x49\x83\xFF\xFF'              # cmp r15, -1
+            self.jcc('ne', gen)
+            if op == 'div':
+                self.c += b'\x48\xF7\xD8'              # neg rax
+            else:
+                self.c += b'\x31\xC0'                  # xor eax, eax
+            self.jmp(done)
+            self.bind(gen)
+            self.c += b'\x48\x99\x49\xF7\xFF'          # cqo ; idiv r15
+        else:
+            self.c += b'\x31\xD2\x49\xF7\xF7'          # xor edx,edx ; div r15
+        if op in ('rem', 'urem'):
+            self.c += b'\x48\x89\xD0'                  # mov rax, rdx
+        if signed:
+            self.bind(done)
+        self.pop(RDX)
+        self.mov_rr(D, RAX)
+
+    def call(self, ins, k, idx):
+        _, ti, d, args = ins
+        saved = sorted(s for s in self.live[idx] if s in self.home and self.home[s] in CALLER_SAVED and s in self.saves[idx])
+        for s in saved:
+            self.push(self.R(s))
+        sig = (self.mod.funcs if k == 'call' else self.mod.imports)[ti]
+        flat = []
+        for o, ty in zip(args, sig.params):
+            if ty == 'b':
+                flat += [('r', self.R(o[1])), ('r', self.R(o[1] + 1))]
+            elif o[0] == 'i':
+                flat.append(('i', o[1]))
+            elif o[1] in self.spill_disp:
+                flat.append(('m', o[1]))
+            else:
+                flat.append(('r', self.R(o[1])))
+        self.par_move([(ARG[j], src) for j, src in enumerate(flat)])
+        if k == 'call':
+            self.c += b'\xE8\0\0\0\0'
+            self.callfix.append((len(self.c) - 4, ti))
+        else:
+            name = self.mod.imports[ti].name
+            if name not in self.host_addr:
+                raise PError(f"no host function bound for import '{name}'")
+            self.r15 = True
+            self.mov_imm(R15, self.host_addr[name])
+            self.c += b'\x48\x89\xE0\x48\x83\xE4\xF0\x50\x50'    # mov rax,rsp; and rsp,-16; push rax; push rax
+            self.c += b'\x41\xFF\xD7'                            # call r15
+            self.c += b'\x48\x8B\x24\x24'                        # mov rsp,[rsp]
+        for s in reversed(saved):
+            self.pop(self.R(s))
+        if d is not None:
+            self.mov_rr(self.R(d), RAX)
+
+    def allocate(self):
+        f, body = self.f, self.f.body
+        nparam = sum(2 if t == 'b' else 1 for t in f.params)
+        bufslots, weight, depth, kinds = set(), {}, 0, []
+        for t_, sl in zip(f.params, [sum(2 if u == 'b' else 1 for u in f.params[:i]) for i in range(len(f.params))]):
+            if t_ == 'b': bufslots.update((sl, sl + 1))
+        for ins in body:
+            k = ins[0]
+            if k in ('loop', 'if'): kinds.append(k); depth += (k == 'loop')
+            elif k == 'end': depth -= (kinds.pop() == 'loop')
+            wgt = self.opts['wbase'] ** min(depth, 4)
+            if k in ('ld', 'st', 'len', 'slice'):
+                b = ins[3] if k == 'ld' else ins[2]
+                bufslots.update((b, b + 1))
+                if k == 'slice': bufslots.update((ins[1], ins[1] + 1))
+            if k in ('call', 'callh'):
+                sg = (self.mod.funcs if k == 'call' else self.mod.imports)[ins[1]]
+                for o, t_ in zip(ins[3], sg.params):
+                    if t_ == 'b': bufslots.update((o[1], o[1] + 1))
+            for sl in reads(ins, self.mod) | writes(ins):
+                weight[sl] = weight.get(sl, 0) + wgt
+        slots = set(weight) | set(range(nparam))
+        many = max(slots, default=-1) + 1 > 12
+        pool = [7, 6, 2, 1, 8, 9, 10, 11, 3, 12] if many else [7, 6, 2, 1, 8, 9, 10, 11, 3, 12, 13, 14]
+        self.home = {i: ARG[i] for i in range(nparam)}
+        has_call = any(i[0] in ('call', 'callh') for i in body)
+        free = [r for r in pool if r not in self.home.values()]
+        pref = self.opts['pref']
+        callee_first = (pref == 'callee') or (pref == 'auto' and has_call)
+        order = (lambda r: r in CALLER_SAVED) if callee_first else (lambda r: r not in CALLER_SAVED)
+        free.sort(key=order)                                  # with calls prefer callee-saved regs, without prefer caller-saved
+        rest = sorted((sl for sl in slots if sl >= nparam), key=lambda sl: (sl not in bufslots, -weight.get(sl, 0), sl))
+        self.spill_disp = {}
+        for sl in rest:
+            if free:
+                self.home[sl] = free.pop(0)
+            elif sl in bufslots:
+                raise PError(f"fn {f.name}: too many live bufs for the register file")
+            else:
+                self.spill_disp[sl] = -8 * (len(self.spill_disp) + 1)
+
+    def gen(self):
+        f, body = self.f, self.f.body
+        self.saves, self.nochk = analyse(self.mod, f)
+        if not self.opts['elide']:
+            self.nochk = set()
+        self.allocate()
+        blocks, has_call = [], any(i[0] == 'call' for i in body)
+        cache = {}                                          # staging reg -> spilled slot it currently mirrors
+        for i, ins in enumerate(body):
+            if ins[0] in ('loop', 'else', 'end'):
+                cache.clear()
+            pre, ins, post = self.stage(ins)
+            for p, sl in pre:
+                if cache.get(p) != sl:
+                    self.spill_ld(self.R(p), sl)
+                    cache[p] = sl
+            k = ins[0]
+            if k == 'set':
+                self.load(self.R(ins[1]), ins[2])
+            elif k == 'alu':
+                self.alu(ins[1], ins[2], ins[3], ins[4])
+            elif k == 'ld':
+                _, w, d, bs, ix = ins
+                if i not in self.nochk:
+                    self.bounds(bs, ix, w // 8)
+                D, B = self.R(d), self.R(bs)
+                opc = {8: b'\x0F\xB6', 16: b'\x0F\xB7', 32: b'\x8B', 64: b'\x8B'}[w]
+                self.mem(opc, D, B, ix, w // 8, w64=1 if w == 64 else 0)
+            elif k == 'st':
+                _, w, bs, ix, v = ins
+                if i not in self.nochk:
+                    self.bounds(bs, ix, w // 8)
+                if v[0] == 'i':
+                    self.mov_imm(RAX, v[1]); V = RAX
+                else:
+                    V = self.R(v[1])
+                opc = b'\x88' if w == 8 else b'\x89'
+                self.mem(opc, V, self.R(bs), ix, w // 8, pre=b'\x66' if w == 16 else b'', force=(w == 8),
+                         w64=1 if w == 64 else 0)
+            elif k == 'len':
+                self.mov_rr(self.R(ins[1]), self.R(ins[2] + 1))
+            elif k == 'slice':
+                self.r15 = True
+                _, d, bs, off, n = ins
+                P, L = self.R(bs), self.R(bs + 1)
+                self.mov_rr(RAX, L)
+                o = self.rop(off, R15) if off[0] == 'i' else ('r', self.R(off[1]))
+                if o[0] == 'i':
+                    self.ri(5, RAX, o[1])
+                else:
+                    self.c += rex(1, o[1], 0, RAX) + b'\x29' + modrm(3, o[1], RAX)
+                self.jcc('ult', self.TRAP)                    # off > len
+                if n[0] == 'i':
+                    self.ri(7, RAX, n[1])
+                else:
+                    self.c += rex(1, self.R(n[1]), 0, RAX) + b'\x39' + modrm(3, self.R(n[1]), RAX)
+                self.jcc('ult', self.TRAP)                    # n > len - off
+                self.mov_rr(R15, P)
+                if o[0] == 'i':
+                    if o[1]:
+                        self.ri(0, R15, o[1])
+                else:
+                    self.c += rex(1, o[1], 0, R15) + b'\x01' + modrm(3, o[1], R15)
+                self.load(RAX, n)
+                self.mov_rr(self.R(d), R15)
+                self.mov_rr(self.R(d + 1), RAX)
+            elif k in ('call', 'callh'):
+                self.call(ins, k, i)
+            elif k == 'loop':
+                top, end = self.lab(), self.lab()
+                self.bind(top); blocks.append(['loop', top, end])
+            elif k == 'if':
+                els = self.lab()
+                self.cmp(ins[2], ins[3])
+                self.jcc(INV[ins[1]], els)
+                blocks.append(['if', els, None])
+            elif k == 'else':
+                b = blocks[-1]
+                b[2] = self.lab(); self.jmp(b[2]); self.bind(b[1]); b[1] = None
+            elif k == 'end':
+                b = blocks.pop()
+                if b[0] == 'loop':
+                    self.jmp(b[1]); self.bind(b[2])
+                else:
+                    if b[1] is not None:
+                        self.bind(b[1])
+                    if b[2] is not None:
+                        self.bind(b[2])
+            elif k in ('break', 'cont'):
+                lp = [b for b in blocks if b[0] == 'loop'][-1]
+                self.jmp(lp[2] if k == 'break' else lp[1])
+            elif k == 'assert':
+                self.cmp(ins[2], ins[3])
+                self.jcc(INV[ins[1]], self.TRAP)
+            elif k == 'ret':
+                if ins[1] is not None:
+                    self.load(RAX, ins[1])
+                if i != len(body) - 1:
+                    self.jmp(self.EPI)
+            elif k == 'trap':
+                self.jmp(self.TRAP)
+            if post:
+                self.spill_st(post[0], self.R(post[1]))
+                for q in [q for q, v in cache.items() if v == post[0]]:
+                    del cache[q]
+                cache[post[1]] = post[0]
+            if ins[0] in ('break', 'cont', 'ret', 'trap'):
+                cache.clear()
+        self.bind(self.EPI)
+        nsp = len(self.spill_disp)
+        used = set(self.home.values()) | ({13, 14} if self.staged else set())
+        saves = [r for r in CALLEE_SAVED if r in used] + ([R15] if self.r15 else [])
+        for r in reversed(saves):
+            self.pop(r)
+        if nsp:
+            self.c += b'\xC9'                                    # leave
+        self.c += b'\xC3'
+        self.bind(self.TRAP)
+        self.c += b'\x0F\x0B'
+        for at, l in self.fix:
+            self.c[at:at + 4] = struct.pack('<i', self.labels[l] - (at + 4))
+        pro = bytearray()
+        if nsp:
+            pro += b'\x55\x48\x89\xE5' + b'\x48\x83\xEC' + bytes([8 * nsp])        # push rbp; mov rbp,rsp; sub rsp,8*nsp
+        for r in saves:
+            pro += rex(0, 0, 0, r) + bytes([0x50 | (r & 7)])
+        self.limit_at = None
+        if has_call:
+            self.limit_at = len(pro) + 2
+            pro += rex(1, 0, 0, RAX) + bytes([0xB8]) + struct.pack('<Q', self.stack_limit & (2**64 - 1))
+            pro += b'\x48\x39\xC4' + b'\x0F\x82' + struct.pack('<i', self.labels[self.TRAP])
+        # prologue length changes absolute call fixup offsets
+        self.callfix = [(at + len(pro), t) for at, t in self.callfix]
+        return bytes(pro) + bytes(self.c)
+
+
+def compile_module(mod, info, host_addr=None, stack_limit=0, fn_opts=None):
+    """Returns (code, {fn name: offset})."""
+    host_addr = host_addr or {}
+    gens, code, offs = [], bytearray(), []
+    for fi in range(len(mod.funcs)):
+        g = FnGen(mod, fi, info[fi], host_addr, stack_limit, (fn_opts or {}).get(mod.funcs[fi].name))
+        body = g.gen()
+        offs.append(len(code)); gens.append((g, len(code)))
+        code += body
+    for g, base in gens:
+        for at, t in g.callfix:
+            rel = offs[t] - (base + at + 4)
+            code[base + at:base + at + 4] = struct.pack('<i', rel)
+    compile_module.patches = [base + g.limit_at for g, base in gens if g.limit_at is not None]
+    return bytes(code), {f.name: o for f, o in zip(mod.funcs, offs)}

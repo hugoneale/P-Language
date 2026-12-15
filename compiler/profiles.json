@@ -1,0 +1,126 @@
+[
+ {
+  "hash": "38afffe1b61f20f4",
+  "name": "fnv",
+  "features": [
+   2.565,
+   0.693,
+   0.693,
+   0.0,
+   0.693,
+   0.693,
+   0.0,
+   0.0,
+   0.0
+  ],
+  "genes": {},
+  "gain": -0.6,
+  "default_ms": 4.28,
+  "tuned_ms": 4.31,
+  "candidates": 13
+ },
+ {
+  "hash": "d6c301f1d03d65c9",
+  "name": "sieve",
+  "features": [
+   3.526,
+   1.386,
+   1.386,
+   0.0,
+   1.386,
+   0.693,
+   0.0,
+   0.0,
+   0.0
+  ],
+  "genes": {},
+  "gain": 1.0,
+  "default_ms": 1.33,
+  "tuned_ms": 1.31,
+  "candidates": 13
+ },
+ {
+  "hash": "df567921aa252e12",
+  "name": "sha256",
+  "features": [
+   4.868,
+   1.099,
+   1.609,
+   0.0,
+   3.526,
+   0.0,
+   2.708,
+   0.0,
+   0.0
+  ],
+  "genes": {
+   "dce": false,
+   "wbase": 4,
+   "pref": "callee"
+  },
+  "gain": 43.4,
+  "default_ms": 18.2,
+  "tuned_ms": 12.7,
+  "candidates": 17
+ },
+ {
+  "hash": "3bfcc6662a809d26",
+  "name": "qsort",
+  "features": [
+   3.85,
+   1.386,
+   1.609,
+   1.099,
+   2.079,
+   0.0,
+   0.693,
+   0.0,
+   0.0
+  ],
+  "genes": {},
+  "gain": -0.6,
+  "default_ms": 10.87,
+  "tuned_ms": 10.93,
+  "candidates": 13
+ },
+ {
+  "hash": "8d193ceb23c9ccb7",
+  "name": "matmul",
+  "features": [
+   3.611,
+   1.386,
+   1.386,
+   0.0,
+   1.386,
+   1.609,
+   0.693,
+   0.0,
+   0.0
+  ],
+  "genes": {},
+  "gain": 3.1,
+  "default_ms": 11.58,
+  "tuned_ms": 11.24,
+  "candidates": 11
+ },
+ {
+  "hash": "77a3eb2fe91961af",
+  "name": "fib",
+  "features": [
+   2.303,
+   0.0,
+   0.0,
+   1.099,
+   0.0,
+   0.0,
+   0.0,
+   0.0,
+   0.0
+  ],
+  "genes": {},
+  "gain": 0.0,
+  "default_ms": 9.35,
+  "tuned_ms": 12.14,
+  "candidates": 10
+ }
+]

@@ -1,0 +1,114 @@
+[
+ {
+  "case": "undeclared name",
+  "C (gcc)": {
+   "tokens": 98,
+   "bytes": 354,
+   "text": "/home/claude/p-language/tools/errors/e1.c: In function \u2018f\u2019:\n/home/claude/p-language/tools/errors/e1.c:3:21: error: \u2018b\u2019 undeclared (first use in this function)\n    3 |     int64_t x = a + b;\n      |                     ^\n/home/claude/p-language/tools/errors/e1.c:3:21: note: each undeclared identifier is reported only once for each function it appears in"
+  },
+  "Rust": {
+   "tokens": 102,
+   "bytes": 369,
+   "text": "error[E0425]: cannot find value `b` in this scope\n --> /home/claude/p-language/tools/errors/e1.rs:2:17\n  |\n2 |     let x = a + b;\n  |                 ^\n  |\nhelp: a local variable with a similar name exists\n  |\n2 -     let x = a + b;\n2 +     let x = a + a;\n  |\n\nerror: aborting due to 1 previous error\n\nFor more information about this error, try `rustc --explain E0425`."
+  },
+  "Java": {
+   "tokens": 56,
+   "bytes": 240,
+   "text": "/home/claude/p-language/tools/errors/e1.java:1: error: cannot find symbol\nclass E1 { static long f(long a) { long x = a + b; return x; } }\n                                                ^\n  symbol:   variable b\n  location: class E1\n1 error"
+  },
+  "P": {
+   "tokens": 19,
+   "bytes": 68,
+   "text": "REJECTED: line 2: unknown value 'b' (declare it first: name = value)"
+  },
+  "P --json": {
+   "tokens": 63,
+   "bytes": 162,
+   "text": "{\"ok\": false, \"error\": \"line 2: unknown value 'b' (declare it first: name = value)\", \"line\": 2, \"source\": \"x = add a b\", \"hint\": \"declare it first: name = value\"}"
+  }
+ },
+ {
+  "case": "wrong argument count",
+  "C (gcc)": {
+   "tokens": 111,
+   "bytes": 377,
+   "text": "/home/claude/p-language/tools/errors/e2.c: In function \u2018f\u2019:\n/home/claude/p-language/tools/errors/e2.c:3:31: error: too few arguments to function \u2018g\u2019\n    3 | int64_t f(int64_t a) { return g(a); }\n      |                               ^\n/home/claude/p-language/tools/errors/e2.c:2:9: note: declared here\n    2 | int64_t g(int64_t a, int64_t b) { return a * b; }\n      |         ^"
+  },
+  "Rust": {
+   "tokens": 193,
+   "bytes": 611,
+   "text": "error[E0061]: this function takes 2 arguments but 1 argument was supplied\n --> /home/claude/p-language/tools/errors/e2.rs:2:23\n  |\n2 | fn f(a: i64) -> i64 { g(a) }\n  |                       ^--- argument #2 of type `i64` is missing\n  |\nnote: function defined here\n --> /home/claude/p-language/tools/errors/e2.rs:1:4\n  |\n1 | fn g(a: i64, b: i64) -> i64 { a * b }\n  |    ^         ------\nhelp: provide the argument\n  |\n2 | fn f(a: i64) -> i64 { g(a, /* i64 */) }\n  |                          +++++++++++\n\nerror: aborting due to 1 previous error\n\nFor more information about this error, try `rustc --explain E0061`."
+  },
+  "Java": {
+   "tokens": 88,
+   "bytes": 408,
+   "text": "/home/claude/p-language/tools/errors/e2.java:1: error: method g in class E2 cannot be applied to given types;\nclass E2 { static long g(long a, long b) { return a * b; } static long f(long a) { return g(a); } }\n                                                                                          ^\n  required: long,long\n  found:    long\n  reason: actual and formal argument lists differ in length\n1 error"
+  },
+  "P": {
+   "tokens": 14,
+   "bytes": 41,
+   "text": "REJECTED: line 6: 'g' takes 2 args, got 1"
+  },
+  "P --json": {
+   "tokens": 44,
+   "bytes": 94,
+   "text": "{\"ok\": false, \"error\": \"line 6: 'g' takes 2 args, got 1\", \"line\": 6, \"source\": \"r = call g a\"}"
+  }
+ },
+ {
+  "case": "type mismatch (buffer used as number)",
+  "C (gcc)": {
+   "tokens": 127,
+   "bytes": 468,
+   "text": "/home/claude/p-language/tools/errors/e3.c: In function \u2018f\u2019:\n/home/claude/p-language/tools/errors/e3.c:2:85: warning: assignment to \u2018int64_t\u2019 {aka \u2018long int\u2019} from \u2018uint8_t *\u2019 {aka \u2018unsigned char *\u2019} makes integer from pointer without a cast [-Wint-conversion]\n    2 | int64_t f(uint8_t *s, int64_t n) { int64_t t = 0; for (int64_t i = 0; i < n; i++) t += s + i; return t; }\n      |                                                                                     ^~"
+  },
+  "Rust": {
+   "tokens": 120,
+   "bytes": 551,
+   "text": "error[E0369]: cannot add `usize` to `&[u8]`\n --> /home/claude/p-language/tools/errors/e3.rs:1:76\n  |\n1 | fn f(s: &[u8], n: usize) -> u64 { let mut t = 0u64; for i in 0..n { t += s + i; } t }\n  |                                                                          - ^ - usize\n  |                                                                          |\n  |                                                                          &[u8]\n\nerror: aborting due to 1 previous error\n\nFor more information about this error, try `rustc --explain E0369`."
+  },
+  "Java": {
+   "tokens": 89,
+   "bytes": 353,
+   "text": "/home/claude/p-language/tools/errors/e3.java:1: error: bad operand types for binary operator '+'\nclass E3 { static long f(byte[] s, long n) { long t = 0; for (long i = 0; i < n; i++) t += s + i; return t; } }\n                                                                                             ^\n  first type:  byte[]\n  second type: long\n1 error"
+  },
+  "P": {
+   "tokens": 17,
+   "bytes": 57,
+   "text": "REJECTED: line 4: 's' is a buf, an integer is needed here"
+  },
+  "P --json": {
+   "tokens": 47,
+   "bytes": 109,
+   "text": "{\"ok\": false, \"error\": \"line 4: 's' is a buf, an integer is needed here\", \"line\": 4, \"source\": \"t = add t s\"}"
+  }
+ },
+ {
+  "case": "missing return on a path",
+  "C (gcc)": {
+   "tokens": 0,
+   "bytes": 0,
+   "text": ""
+  },
+  "Rust": {
+   "tokens": 167,
+   "bytes": 570,
+   "text": "error[E0317]: `if` may be missing an `else` clause\n --> /home/claude/p-language/tools/errors/e4.rs:1:23\n  |\n1 | fn f(a: i64) -> i64 { if a > 1 { return 1; } }\n  |                 ---   ^^^^^^^^^^^^^^^^^^^^^^ expected `i64`, found `()`\n  |                 |\n  |                 expected `i64` because of this return type\n  |\n  = note: `if` expressions without `else` evaluate to `()`\n  = help: consider adding an `else` block that evaluates to the expected type\n\nerror: aborting due to 1 previous error\n\nFor more information about this error, try `rustc --explain E0317`."
+  },
+  "Java": {
+   "tokens": 49,
+   "bytes": 213,
+   "text": "/home/claude/p-language/tools/errors/e4.java:1: error: missing return statement\nclass E4 { static long f(long a) { if (a > 1) { return 1; } } }\n                                                            ^\n1 error"
+  },
+  "P": {
+   "tokens": 11,
+   "bytes": 41,
+   "text": "REJECTED: fn f: must end with ret or trap"
+  },
+  "P --json": {
+   "tokens": 23,
+   "bytes": 57,
+   "text": "{\"ok\": false, \"error\": \"fn f: must end with ret or trap\"}"
+  }
+ }
+]

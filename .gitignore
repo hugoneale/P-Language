@@ -1,0 +1,5 @@
+__pycache__/
+*.pyc
+p_modules/
+bench/**/obj/
+bench/**/bin/

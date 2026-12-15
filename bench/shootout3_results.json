@@ -1,0 +1,270 @@
+{
+ "C": {
+  "hash": {
+   "ms": 292.0,
+   "rss_mb": 65.5859375,
+   "val": "11893218429051399109"
+  },
+  "fib": {
+   "ms": 51.9,
+   "rss_mb": 14.24609375,
+   "val": "39088169"
+  },
+  "sieve": {
+   "ms": 319.6,
+   "rss_mb": 49.3359375,
+   "val": "3001134"
+  },
+  "sha": {
+   "ms": 110.7,
+   "rss_mb": 33.5859375,
+   "val": "1521459738334036530"
+  },
+  "qsort": {
+   "ms": 148.8,
+   "rss_mb": 16.9609375,
+   "val": "44012835764"
+  },
+  "matmul": {
+   "ms": 45.8,
+   "rss_mb": 14.24609375,
+   "val": "3384661188833379142"
+  },
+  "startup_ms": 0.9734000000207743,
+  "base_rss_mb": 14.24609375,
+  "oob40": "printed READ 0 (exit 0)",
+  "oobHuge": "killed by SIGSEGV",
+  "rec": "killed by SIGSEGV",
+  "tokens": 1144,
+  "lines": 17,
+  "artifact": 20536
+ },
+ "C++": {
+  "hash": {
+   "ms": 293.3,
+   "rss_mb": 67.3125,
+   "val": "11893218429051399109"
+  },
+  "fib": {
+   "ms": 52.8,
+   "rss_mb": 14.24609375,
+   "val": "39088169"
+  },
+  "sieve": {
+   "ms": 326.1,
+   "rss_mb": 51.0625,
+   "val": "3001134"
+  },
+  "sha": {
+   "ms": 113.8,
+   "rss_mb": 35.3125,
+   "val": "1521459738334036530"
+  },
+  "qsort": {
+   "ms": 154.3,
+   "rss_mb": 18.578125,
+   "val": "44012835764"
+  },
+  "matmul": {
+   "ms": 45.0,
+   "rss_mb": 14.24609375,
+   "val": "3384661188833379142"
+  },
+  "startup_ms": 1.5986649998467328,
+  "base_rss_mb": 14.24609375,
+  "oob40": "printed READ 0 (exit 0)",
+  "oobHuge": "killed by SIGSEGV",
+  "rec": "killed by SIGSEGV",
+  "tokens": 1126,
+  "lines": 17,
+  "artifact": 21968
+ },
+ "Rust": {
+  "hash": {
+   "ms": 292.9,
+   "rss_mb": 66.0546875,
+   "val": "11893218429051399109"
+  },
+  "fib": {
+   "ms": 88.9,
+   "rss_mb": 14.24609375,
+   "val": "39088169"
+  },
+  "sieve": {
+   "ms": 295.0,
+   "rss_mb": 49.6875,
+   "val": "3001134"
+  },
+  "sha": {
+   "ms": 110.4,
+   "rss_mb": 34.0546875,
+   "val": "1521459738334036530"
+  },
+  "qsort": {
+   "ms": 156.6,
+   "rss_mb": 17.3515625,
+   "val": "44012835764"
+  },
+  "matmul": {
+   "ms": 49.0,
+   "rss_mb": 14.24609375,
+   "val": "3384661188833379142"
+  },
+  "startup_ms": 1.4110629999777302,
+  "base_rss_mb": 14.24609375,
+  "oob40": "no output (exit 101) [thread 'main' (10340) panicked at /home/claude/p-language/bench/rust/bench.rs:63:120:]",
+  "oobHuge": "no output (exit 101) [thread 'main' (10341) panicked at /home/claude/p-language/bench/rust/bench.rs:63:120:]",
+  "rec": "killed by SIGABRT [thread 'main' (10342) has overflowed its stack]",
+  "tokens": 1166,
+  "lines": 51,
+  "artifact": 4404200
+ },
+ "Assembly": {
+  "hash": {
+   "ms": 291.5,
+   "rss_mb": 65.58203125,
+   "val": "11893218429051399109"
+  },
+  "fib": {
+   "ms": 143.0,
+   "rss_mb": 14.24609375,
+   "val": "39088169"
+  },
+  "sieve": {
+   "ms": 325.4,
+   "rss_mb": 49.33203125,
+   "val": "3001134"
+  },
+  "startup_ms": 0.9954589997960284,
+  "base_rss_mb": 14.24609375,
+  "oob40": "printed READ 0 (exit 0)",
+  "oobHuge": "killed by SIGSEGV",
+  "rec": "killed by SIGSEGV",
+  "tokens": 0,
+  "lines": 0,
+  "artifact": 1472
+ },
+ "P": {
+  "hash": {
+   "ms": 296.0,
+   "rss_mb": 65.6328125,
+   "val": "11893218429051399109"
+  },
+  "fib": {
+   "ms": 168.2,
+   "rss_mb": 14.24609375,
+   "val": "39088169"
+  },
+  "sieve": {
+   "ms": 306.6,
+   "rss_mb": 49.3828125,
+   "val": "3001134"
+  },
+  "sha": {
+   "ms": 235.2,
+   "rss_mb": 33.6328125,
+   "val": "1521459738334036530"
+  },
+  "qsort": {
+   "ms": 178.7,
+   "rss_mb": 17.0078125,
+   "val": "44012835764"
+  },
+  "matmul": {
+   "ms": 96.7,
+   "rss_mb": 14.24609375,
+   "val": "3384661188833379142"
+  },
+  "startup_ms": 1.1433119998400798,
+  "base_rss_mb": 14.24609375,
+  "oob40": "killed by SIGILL",
+  "oobHuge": "killed by SIGILL",
+  "rec": "killed by SIGILL",
+  "tokens": 995,
+  "lines": 248,
+  "artifact": 1108,
+  "native_code": 2500
+ },
+ "Java": {
+  "hash": {
+   "ms": 300.1,
+   "rss_mb": 107.703125,
+   "val": "11893218429051399109"
+  },
+  "fib": {
+   "ms": 126.0,
+   "rss_mb": 43.8203125,
+   "val": "39088169"
+  },
+  "sieve": {
+   "ms": 320.7,
+   "rss_mb": 91.55078125,
+   "val": "3001134"
+  },
+  "sha": {
+   "ms": 182.1,
+   "rss_mb": 77.3828125,
+   "val": "1521459738334036530"
+  },
+  "qsort": {
+   "ms": 180.6,
+   "rss_mb": 59.84765625,
+   "val": "44012835764"
+  },
+  "matmul": {
+   "ms": 66.4,
+   "rss_mb": 47.06640625,
+   "val": "3384661188833379142"
+  },
+  "startup_ms": 42.34787699988374,
+  "base_rss_mb": 38.81640625,
+  "oob40": "no output (exit 1) [Exception in thread \"main\" java.lang.ArrayIndexOutOfBoundsException: Index 40 out of bound]",
+  "oobHuge": "no output (exit 1) [Exception in thread \"main\" java.lang.ArrayIndexOutOfBoundsException: Index 300000000 out o]",
+  "rec": "no output (exit 1) [Exception in thread \"main\" java.lang.StackOverflowError]",
+  "tokens": 1130,
+  "lines": 16
+ },
+ "C#": {
+  "hash": {
+   "ms": 298.1,
+   "rss_mb": 88.26953125,
+   "val": "11893218429051399109"
+  },
+  "fib": {
+   "ms": 174.8,
+   "rss_mb": 23.9375,
+   "val": "39088169"
+  },
+  "sieve": {
+   "ms": 310.8,
+   "rss_mb": 72.01171875,
+   "val": "3001134"
+  },
+  "sha": {
+   "ms": 139.2,
+   "rss_mb": 56.35546875,
+   "val": "1521459738334036530"
+  },
+  "qsort": {
+   "ms": 236.1,
+   "rss_mb": 40.171875,
+   "val": "44012835764"
+  },
+  "matmul": {
+   "ms": 66.6,
+   "rss_mb": 28.39453125,
+   "val": "3384661188833379142"
+  },
+  "startup_ms": 22.789030000012644,
+  "base_rss_mb": 21.859375,
+  "oob40": "killed by SIGABRT [Unhandled exception. System.IndexOutOfRangeException: Index was outside the bounds of the ]",
+  "oobHuge": "killed by SIGABRT [Unhandled exception. System.IndexOutOfRangeException: Index was outside the bounds of the ]",
+  "rec": "killed by SIGABRT [Stack overflow.]",
+  "tokens": 1117,
+  "lines": 16
+ },
+ "P (no sugar)": {
+  "tokens": 0,
+  "lines": 0
+ }
+}

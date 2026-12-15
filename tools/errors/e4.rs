@@ -1,0 +1,1 @@
+fn f(a: i64) -> i64 { if a > 1 { return 1; } }

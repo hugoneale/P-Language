@@ -1,0 +1,16 @@
+{
+ "A parser soup inputs": 2417861,
+ "B mutants": 48843,
+ "B rejected cleanly": 43908,
+ "B valid mutants": 4935,
+ "B VM runs": 61073,
+ "B VM-vs-native comparisons": 1925,
+ "C optimiser VM comparisons": 22770,
+ "C optimised-native comparisons": 4610,
+ "C instructions removed by the optimiser": "0.1%",
+ "D verified mutants": 738,
+ "D native runs": 722,
+ "D unclean crashes": 0,
+ "failures": 0,
+ "seconds_per_section": 40.0
+}

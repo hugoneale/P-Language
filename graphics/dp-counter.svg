@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="440" height="323" viewBox="0 0 440 323" font-family="Inter, system-ui, sans-serif">
+<rect width="440" height="323" fill="#0D1117"/>
+<rect x="24.0" y="24.0" width="392.0" height="275.2" rx="16.0" fill="#161B22"/>
+<text x="44.0" y="68.0" font-size="24" font-weight="700" fill="#3DF2C8" text-anchor="start">Hello, world</text>
+<text x="44.0" y="103.2" font-size="16" font-weight="400" fill="#E6EDF3" text-anchor="start">Clicked 3 times</text>
+<rect x="44.0" y="120.0" width="352.0" height="8.0" rx="4.0" fill="#2b3340"/>
+<rect x="44.0" y="120.0" width="105.6" height="8.0" rx="4.0" fill="#3DF2C8"/>
+<rect x="44.0" y="140.0" width="59.2" height="40.8" rx="10.0" fill="#3DF2C8"/>
+<text x="73.6" y="166.0" font-size="16" font-weight="600" fill="#0D1117" text-anchor="middle">+1</text>
+<rect x="308.0" y="140.0" width="88.0" height="40.8" rx="10.0" fill="#FF6B4A"/>
+<text x="352.0" y="166.0" font-size="16" font-weight="600" fill="#0D1117" text-anchor="middle">Reset</text>
+<text x="44.0" y="208.8" font-size="16" font-weight="400" fill="#E6EDF3" text-anchor="start">dot 0</text>
+<text x="44.0" y="241.6" font-size="16" font-weight="400" fill="#E6EDF3" text-anchor="start">dot 1</text>
+<text x="44.0" y="274.4" font-size="16" font-weight="400" fill="#E6EDF3" text-anchor="start">dot 2</text>
+</svg>
