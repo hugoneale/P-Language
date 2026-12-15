@@ -490,6 +490,15 @@ def to_svg(prog, rt, width=480, hover=None, pad=0):
             mx = num(n['attrs'].get('max', 100), 100) or 1; v = max(0, min(1, num(n['attrs'].get('value', 0)) / mx))
             s.append(f'<rect x="{b.x:.1f}" y="{b.y:.1f}" width="{b.w:.1f}" height="{b.h:.1f}" rx="{rad}" fill="{fill or "#2b3340"}"/>')
             s.append(f'<rect x="{b.x:.1f}" y="{b.y:.1f}" width="{b.w * v:.1f}" height="{b.h:.1f}" rx="{rad}" fill="{st.get("fill") or prog.vars.get("--primary", "#FF7A1A")}"/>'); continue
+        mt = st.get('material')
+        if mt:
+            tint = {'blur': '#0c1424', 'glass': '#ffffff', 'frost': '#eef4ff', 'aero': '#2f6fd8', 'liquid': '#ffffff', 'caustic': '#06142a'}.get(mt.strip(), '#ffffff')
+            top = {'frost': .55, 'aero': .45, 'glass': .2, 'blur': .25, 'liquid': .08, 'caustic': 1}.get(mt.strip(), .2)
+            gid = f'g{len(s)}'
+            s.append(f'<defs><linearGradient id="{gid}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity="{.35 if mt.strip() == "aero" else .12}"/>'
+                     f'<stop offset=".45" stop-color="#fff" stop-opacity=".04"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient></defs>')
+            s.append(f'<rect x="{b.x:.1f}" y="{b.y:.1f}" width="{b.w:.1f}" height="{b.h:.1f}" rx="{rad}" fill="{tint}" fill-opacity="{top}"/>')
+            s.append(f'<rect x="{b.x:.1f}" y="{b.y:.1f}" width="{b.w:.1f}" height="{b.h:.1f}" rx="{rad}" fill="url(#{gid})" stroke="#fff" stroke-opacity=".45"/>')
         if fill or bc:
             s.append(f'<rect x="{b.x:.1f}" y="{b.y:.1f}" width="{b.w:.1f}" height="{b.h:.1f}" rx="{rad}" fill="{fill or "none"}"' + (f' stroke="{bc}" stroke-width="{bw}"' if bc else '') + (f' opacity="{op}"' if op != 1 else '') + '/>')
         if n['text'] is not None and n['tag'] in ('text', 'button', 'input'):
@@ -535,6 +544,33 @@ def js_stmts(stmts, state, loc):
         else: out.append(js_expr(s[1], loc) + ';')
     return ''.join(out)
 
+# ------------------------------------------------------------------ materials (native renderer: lib/fx.p; browser: backdrop-filter)
+# The same names drive lib/fx.p on a framebuffer (kinds blur/frost/aero/liquid, plus caustic light).
+GRAIN = ("url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='n'%3E"
+         "%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 .09 0'/%3E"
+         "%3C/filter%3E%3Crect width='120' height='120' filter='url(%23n)'/%3E%3C/svg%3E\")")
+CAUSTIC = ("url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='512' height='512'%3E%3Cfilter id='c' x='0' y='0' width='100%25' height='100%25'%3E"
+           "%3CfeTurbulence type='fractalNoise' baseFrequency='.008' numOctaves='2' seed='7' stitchTiles='stitch'%3E%3Canimate attributeName='seed' dur='12s' values='7;8;9;10;9;8;7' repeatCount='indefinite'/%3E%3C/feTurbulence%3E"
+           "%3CfeColorMatrix values='0 0 0 0 .62 0 0 0 0 .9 0 0 0 0 1 1 0 0 0 0'/%3E"
+           "%3CfeComponentTransfer%3E%3CfeFuncA type='table' tableValues='0 0 0 0 .1 .85 .1 0 0 .08 .7 .08 0 0 0 0'/%3E%3C/feComponentTransfer%3E"
+           "%3CfeGaussianBlur stdDeviation='.6'/%3E%3C/filter%3E%3Crect width='512' height='512' filter='url(%23c)'/%3E%3C/svg%3E\")")
+MATERIALS = {
+    'blur':   dict(blur=6,  sat=1.0, tint='rgba(12,20,36,.20)', css='border:1px solid rgba(255,255,255,.22)'),
+    'glass':  dict(blur=12, sat=1.3, tint='rgba(255,255,255,.12)', css='border:1px solid rgba(255,255,255,.35);box-shadow:0 10px 30px rgba(0,0,0,.25)'),
+    'frost':  dict(blur=18, sat=1.2, tint='rgba(238,244,255,.32)', css='border:1px solid rgba(255,255,255,.4);box-shadow:0 10px 30px rgba(0,0,0,.25);background-image:' + GRAIN),
+    'aero':   dict(blur=10, sat=1.5, tint='rgba(47,111,216,.32)', css='border:1px solid rgba(255,255,255,.45);box-shadow:0 12px 32px rgba(0,0,0,.35),inset 0 1px 0 rgba(255,255,255,.65);'
+                   'background-image:linear-gradient(180deg,rgba(255,255,255,.38),rgba(255,255,255,.06) 45%,rgba(255,255,255,0) 46%),repeating-linear-gradient(45deg,rgba(255,255,255,.05) 0 6px,transparent 6px 64px)'),
+    'liquid': dict(blur=2,  sat=1.8, tint='rgba(255,255,255,.07)', css='box-shadow:inset 1.5px 1.5px 0 rgba(255,255,255,.75),inset -1px -1px 0 rgba(255,255,255,.3),inset 0 0 28px rgba(255,255,255,.18),0 14px 28px rgba(0,0,0,.3)'),
+}
+def material_css(kind, blur=None, tint=None):
+    m = MATERIALS.get(kind)
+    if m is None:
+        if kind == 'caustic': return f'background-color:#06142a;background-image:{CAUSTIC};background-size:512px 512px;min-height:100vh'
+        raise DPError(f"unknown material '{kind}' (blur glass frost aero liquid caustic)")
+    b = m['blur'] if blur is None else blur
+    f = f'blur({b}px) saturate({m["sat"]})'
+    return f'backdrop-filter:{f};-webkit-backdrop-filter:{f};background-color:{tint or m["tint"]};{m["css"]}'
+
 CSS_LEN = {'width', 'height', 'gap', 'padding', 'margin', 'radius', 'size', 'min-width', 'max-width', 'min-height', 'max-height'}
 def css_decl(p, v):
     p = norm_prop(p)
@@ -544,6 +580,9 @@ def css_decl(p, v):
     if p == 'align': return f'align-items:{ {"start": "flex-start", "end": "flex-end"}.get(v, v) }'
     if p == 'justify': return f'justify-content:{ {"start": "flex-start", "end": "flex-end", "between": "space-between", "around": "space-around"}.get(v, v) }'
     if p == 'bg': return f'background:{v}'
+    if p == 'material': return material_css(v.strip())
+    if p == 'backdrop-blur': return material_css('blur', blur=int(num(v)))
+    if p == 'tint': return f'background-color:{v}'
     if p == 'radius': return f'border-radius:{px(v)}'
     if p == 'size': return f'font-size:{px(v)}'
     if p == 'weight': return f'font-weight:{v}'
@@ -570,6 +609,11 @@ def to_css(prog):
     if prog.vars: out.append(':root{' + ';'.join(f'{k}:{v}' for k, v in prog.vars.items()) + '}')
     def rule(r):
         sels = ','.join(sel_css(s.strip()) for s in r['sel'].split(','))
+        d = dict(r['decls'])
+        if 'material' in d and d['material'].strip() in MATERIALS:
+            extra = material_css(d['material'].strip(), blur=int(num(d['blur'])) if 'blur' in d else None, tint=d.get('tint'))
+            rest = [css_decl(p, v) for p, v in r['decls'] if p not in ('material', 'blur', 'tint')]
+            return sels + '{' + ';'.join([extra] + rest) + '}'
         return sels + '{' + ';'.join(css_decl(p, v) for p, v in r['decls']) + '}'
     for r in prog.rules:
         if r['media'] is None: out.append(rule(r))
@@ -607,7 +651,7 @@ function mk(n){const e=document.createElement(n.tag==="progress"?"div":n.tag==="
  for(const[ev,f]of Object.entries(n.on)){const name=ev==="hover"?"mouseenter":ev==="key"?"keydown":ev;e.addEventListener(name,x=>{f(n.tag==="input"?e.value:x.key);update()})}
  if(n.tag==="input"&&n.attrs.bind_name)e.addEventListener("input",()=>{S[n.attrs.bind_name]=e.value;update()});
  for(const k of n.kids)e.appendChild(mk(k));return e}
-function cssd(p,v){const m={bg:"background",radius:"border-radius",size:"font-size",weight:"font-weight",direction:"flex-direction",grow:"flex-grow",align:"align-items",justify:"justify-content"};return (m[p]||p)+":"+v}
+function cssd(p,v){if(p==="material")return MAT[v]||"";const m={bg:"background",radius:"border-radius",size:"font-size",weight:"font-weight",direction:"flex-direction",grow:"flex-grow",align:"align-items",justify:"justify-content"};return (m[p]||p)+":"+v}
 let _busy=false;function update(){if(_busy)return;_busy=true;const a=document.activeElement,ins=[...document.querySelectorAll("input")],ai=ins.indexOf(a),ss=a&&a.selectionStart;
  const root=document.getElementById("dp-root");root.replaceChildren(...render().map(mk));
  if(ai>=0){const b=[...document.querySelectorAll("input")][ai];if(b){b.focus();try{b.setSelectionRange(ss,ss)}catch(e){}}}_busy=false}'''
@@ -636,6 +680,7 @@ def to_html(prog, pmod=None, title='dP app'):
     return f'''<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{html.escape(title)}</title>
 <style>{to_css(prog)}</style></head><body><div id="dp-root"></div><script>
 {RUNTIME_JS}
+const MAT={json.dumps({k: material_css(k) for k in list(MATERIALS) + ['caustic']})};
 {pjs_code}
 const S={{{",".join(init)}}};
 {chr(10).join(fns)}

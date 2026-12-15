@@ -1,0 +1,23 @@
+:root { --bg: #06142a; --fg: #ffffff; --primary: #7fdcff; --secondary: #0c1424; }
+
+state n = 3
+
+.water  { material: caustic; padding: 32; gap: 18; radius: 0 }
+.aero   { material: aero; radius: 16; padding: 18; gap: 8 }
+.frost  { material: frost; radius: 22; padding: 18; color: #13203a }
+.blur   { material: blur; blur: 6; radius: 18; padding: 16 }
+.dock   { material: liquid; radius: 40; padding: 14 28; gap: 16; direction: row; align: center }
+.title  { size: 22; weight: 700 }
+.btn    { material: liquid; radius: 20; padding: 8 18; color: #ffffff; bg: transparent }
+
+view {
+  col.water {
+    col.aero { text.title "Aero glass" text "tint, shine and streaks over a 10 px backdrop blur" }
+    col.frost { text.title "Frost" text "blur 18, grain and white" }
+    col.blur { text "Blur {n * 2}" }
+    row.dock {
+      text.title "Liquid glass"
+      button.btn "More blur" on click { n += 1 }
+    }
+  }
+}
