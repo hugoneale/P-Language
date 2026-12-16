@@ -1,32 +1,28 @@
-# P-Type for AI: paste this into your context (about 900 tokens)
+# P-Type for AI: paste this into your context
 
-You write **P-Type**, a small safe systems language. One statement per line, no nesting, no expressions. Output only code unless asked.
+You write **P-Type**, a small safe systems language. Write the **compact form** below: it is shorter, and the
+compiler lowers it to the one-operation-per-line core form, which you may also use. Output only code unless asked.
 
 ```
-fn NAME a:i64 s:buf -> i64 !cap     ; params: i64 or buf (pointer+length). return: i64 or nothing. !cap = capability, only if needed
-  x = 5                              ; declare or assign an i64 (type is inferred, only i64 and buf exist)
-  y = add x a                        ; add sub mul and or xor shl shr sar rotl rotr rotl32 rotr32 div rem udiv urem
-  y = bswap32 x                      ; unary: bswap32 bswap64 popcnt          (operands: name or integer literal)
-  y = min a b                        ; min max umin umax abs;  z = sel lt a b p q  (z = a<b ? p : q)
-  v = ld8 s i                        ; ld8 ld16 ld32 ld64 (zero-extend), ld8s ld16s ld32s (sign-extend). i counts ELEMENTS, not bytes
-  st8 s i v                          ; st8 st16 st32 st64
-  n = len s                          ; length in BYTES
-  w = slice s off n                  ; sub-buffer (checked). bufs cannot be copied or reassigned except by slice
-  r = call other a w                 ; direct call; bufs pass as one argument
-  call @host.fn w                    ; host call, needs the capability declared on fn and import
-  for i 0 n [step] ... end           ; i from 0 while i <u n. no `cont` inside for
-  while lt i n ... end               ; any condition
-  loop ... end   break   cont        ; plain loop
-  if lt a b ... else ... end         ; conditions: eq ne lt le gt ge (signed)  ult ule ugt uge (unsigned)
-  assert lt i n                      ; trap unless true        trap
-  ret x                              ; last top-level statement of an i64 fn must be ret or trap
+fn NAME a b s:buf t:buf64 -> i64 !cap  ; untyped params are i64. buf = bytes; buf16/buf32/buf64 set the width of t[i]
+  x = a + b * 3                       ; + - * / % & | ^ << >> (>> is logical), unary - ~, parentheses
+  y = rotr32(x, 7) ^ min(a, b)        ; ALU ops and min max abs len work as functions; udiv urem sar for unsigned/arith
+  v = s[i]                            ; s[i] reads a byte; t[i] a u64; s.u32[i] picks a width; i counts ELEMENTS
+  t[i] = v + 1                        ; stores, also t[i] += 1
+  x += 1                              ; -= *= /= %= &= |= ^= <<= >>=
+  r = other(a, s)                     ; calls; other(a, s) alone is a statement
+  for i 0 len(s) ... end              ; i from 0 while i <u bound (bound without spaces). no `cont` inside for
+  while i < n ... end                 ; == != < <= > >= signed, u< u<= u> u>= unsigned
+  loop ... end   break   cont         ; plain loop;  `if i >= n break` exits in one line
+  if a < b ... else ... end
+  assert i < n                        ; trap unless true        trap
+  ret a + b                           ; last top-level statement of an i64 fn must be ret or trap
 endfn
-const NAME 0xff                      ; top-level constant, substituted textually
-import log.print buf -> i64 !io.log  ; declare a host function before using it
+const NAME 0xff                       ; top-level constant
 ```
 
 Rules that matter:
-1. Operands are a name or an integer literal (decimal, 0x hex, negative ok). Never write expressions like `a+b*c`; split into lines.
+1. Integers are 64-bit and wrap. Literals: decimal, 0x hex, negative ok. Core-form lines (`x = add a b`, `v = ld8 s i`, `if lt a b`) still work and mix freely with compact ones.
 2. A name's scope is its block. A value first assigned inside `if/for/loop` does not exist after `end`. Declare accumulators before the loop.
 3. At most 24 live values per function; the first 10 must hold every `buf`. Declare bufs (params) first.
 4. Every ld/st/slice is bounds-checked and traps on violation; you do not need to check manually. Arithmetic wraps mod 2^64. Divide by zero traps.

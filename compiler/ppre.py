@@ -12,6 +12,7 @@
   design ... enddesign          dP block, extracted (not part of the P program)
 """
 import os, re, shlex
+import pexpr
 from pcore import PError
 
 STD = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'std')
@@ -98,6 +99,11 @@ def expand(src, ctx, alias=None, fname='<input>'):
         s = _strip(raw)
         if not s:
             continue
+        if s.startswith('fn '):
+            s = pexpr.fn_line(s)             # untyped params are i64; buf16/buf32/buf64 set the width of s[i]
+        low = pexpr.lower(s, n)              # compact statements (a + b, s[i], f(x), if a < b) become core lines
+        if low is not None:
+            lines[i:i] = low; meta[i:i] = [(n, meta[i - 1][1])] * len(low); continue
         t = s.replace(',', ' ').split()
         k = t[0]
         if k == 'pragma':

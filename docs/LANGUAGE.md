@@ -88,6 +88,44 @@ Out-of-bounds access, bad slice, divide by zero, `assert`, `trap`, and stack exh
 Floating point, globals, a heap, function pointers, structs (use buf layouts), strings (use buf), threads, atomics, generics. Sixth-slot and larger parameter lists: pass a buf holding the data.
 
 ---
+# Compact P-Type
+
+The core form (one operation per line) is what the verifier, the optimiser and the self-hosted compiler
+read. The **compact form** is what people and AI models should write: the preprocessor lowers it to the
+core form first ([`compiler/pexpr.py`](../compiler/pexpr.py)), so it cannot change what a program is
+allowed to do. The benchmark kernels in compact form ([`examples/bench_compact.p`](../examples/bench_compact.p))
+are 33 % fewer tokens than the same algorithms in C and give identical results.
+
+| compact | core form |
+|---|---|
+| `x = a + b * c` | `_t0 = mul b c` / `x = add a _t0` |
+| `h = (h ^ s[i]) * 0x100000001b3` | `_t0 = ld8 s i` / `_t1 = xor h _t0` / `h = mul _t1 0x100000001b3` |
+| `t[i] = v` with `t:buf64` | `st64 t i v` |
+| `x = s.u32[i + 1]` | `_t0 = add i 1` / `x = ld32 s _t0` |
+| `x += 1` | `x = add x 1` |
+| `r = f(a, b - 1)` | `_t0 = sub b 1` / `r = call f a _t0` |
+| `if a * 2 u< n` | `_t0 = mul a 2` / `if ult _t0 n` |
+| `if i >= n break` | `if ge i n` / `break` / `end` |
+| `while i < n` | `loop` / `if ge i n` / `break` / `end` |
+| `for i 0 len(s)` | `_f = len s` / `for i 0 _f` |
+| `ret a + b` | `_r = add a b` / `ret _r` |
+| `fn f n s:buf32 -> i64` | `fn f n:i64 s:buf -> i64`, and `s[i]` means `ld32 s i` |
+
+**Operators**, loosest first: `|`, `^`, `&`, `<< >>`, `+ -`, `* / %`, then unary `-` and `~`. `>>` is a
+logical shift; write `sar(x, n)` for an arithmetic one. `/` and `%` are signed; `udiv(a, b)` and
+`urem(a, b)` are unsigned. Every ALU operation name, and `min`, `max`, `abs` and `len`, can be written
+as a function. Any other name followed by `(` is a call.
+
+**Comparisons** in `if`, `while`, `assert` and tP's `expect`: `== != < <= > >=` (signed) and
+`u< u<= u> u>=` (unsigned).
+
+**Order and safety.** Operands are evaluated left to right, so a load on the left sees memory as it
+was before a call on the right. Every load and store is bounds-checked exactly as in the core form.
+Temporaries are reused within a statement, so a long expression does not use up the 24 live values.
+
+**Mixing.** Core-form lines are recognised and left alone, so old code and new code mix in one
+function. The libraries in `lib/` stay in the core form because the self-hosted compiler reads them.
+
 # Part 2: everything added in P-Type 5
 
 ## Floating point (f64)
