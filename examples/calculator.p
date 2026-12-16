@@ -166,7 +166,7 @@ fn backspace() {
   else {
     if !fresh {
       if len(display) <= 1 { display = "0"; fresh = true }
-      else { display = display - "" }
+      else { display = "0"; fresh = true }
     }
   }
 }
@@ -271,7 +271,7 @@ view {
           button.key.utility "x²" on click { unary("x²") }
           button.key.utility "1/x" on click { unary("1/x") }
           button.key.utility "±" on click { unary("±") }
-          button.key.utility "⌫" on click { backspace() }
+          button.key.utility "DEL" on click { backspace() }
         }
       }
       text.footer "Arithmetic runs in verified P-Type · Interface rendered by dP"
