@@ -13,6 +13,7 @@
   p targets                             show host, backends and what is tested
   p dp FILE.dp [-o out.html|out.svg]    render a dP design file (see docs/dP.md)
   p test FILE [--bench]                 tP: run test blocks (VM and native), fuzz targets (VM vs native) and benchmarks
+  p op FILE [-o OUT.p]                  oP: expand motion sugar (slot/spring/anim/track/play) to core P that the self-hosted compiler reads
   p x SCRIPT.xp                         xP: run a script (top-level statements, say/print built-ins)
 Exit code 0 = ok, 1 = rejected or trapped."""
 import sys, os, re, json, platform, ctypes, mmap, struct
@@ -281,6 +282,14 @@ def main(argv):
     if cmd == 'dp':
         import dp
         return dp.main(rest)
+    if cmd == 'op':
+        here = os.path.dirname(os.path.abspath(rest[0])); ppre.PRAGMAS.clear()
+        try: text, _, _ = ppre.preprocess(open(rest[0]).read(), ppre.project_root(here), search=[here], path=rest[0])
+        except PError as e: print(f'oP: {e}'); return 1
+        o = rest[rest.index('-o') + 1] if '-o' in rest else None
+        if o: open(o, 'w').write(str(text))
+        else: sys.stdout.write(str(text))
+        return 0
     if cmd == 'fmt':
         t = fmt(open(rest[0]).read())
         if flag('-w'): open(rest[0], 'w').write(t)
