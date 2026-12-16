@@ -5,6 +5,31 @@
 - **oP, Motion P-Type** (the thirteenth sister). Easing curves, springs and choreographies (`anim`, `track`, `play`) that compile to
   integer-only core P on `lib/op.p`. Retargeting a moving value is smooth and springs keep their velocity. `p op FILE` expands the
   sugar for the self-hosted compiler. See [docs/MOTION.md](docs/MOTION.md).
+## 1.1.0 (2026-12-16)
+
+The kernel release: what the self-hosted compiler `pc` needed so that NeOS's kernel, interrupts, memory manager,
+scheduler, capabilities and IPC could all be written in P-Type (NeOS 0.2). Details in `selfhost/README.md`.
+
+**Self-hosted compiler (`pc`, target bare)**
+- **Interrupt functions.** `fn name isr !hw` and `fn name esr !hw` (the second for vectors where the CPU pushes an
+  error code). The function saves every register, runs its body, restores them and returns with `iretq`;
+  `ret` inside it does the same. `x = iframe` gives the address of the saved frame (r15..rax, error code, rip,
+  cs, rflags, rsp, ss), so a scheduler can read and rewrite the interrupted context. Handlers cannot be called.
+- **Descriptor tables and CPU state.** `lidt buf`, `lgdt buf`, `ltr sel`, `invlpg a`, `int3`, `int N`,
+  `x = cr0|cr2|cr3|cr4`, `setcr0|setcr3|setcr4 v`, `x = rdmsr n`, `wrmsr n v`, `x = cpuid leaf reg`,
+  `x = rflags`. All need `!hw`.
+- **Memory above 4 GiB and raw frames.** `w = phys addr len` makes a bounds-checked buf over any address
+  (page tables, frames above 4 GiB, interrupt frames); `x = addr buf` is the address of a buf; `x = fnaddr name`
+  is a function's address (IDT gates, thread entry points); `x = dataend` is the end of the image's statics.
+- **Boot information.** `x = mbinfo` and `x = mbmagic` give what the multiboot loader passed in ebx and eax.
+- The function table holds 3000 functions (was 1000); signature slots unchanged.
+- Four new error codes: 95 (an interrupt function takes no arguments and returns nothing), 96 (calling an interrupt
+  function), 97 (`iframe` outside one), 98 (wrong arity for a hardware form).
+
+**Seed and tests**
+- `bootstrap/pc-x86_64` rebuilt; it is still a fixpoint and the Python reference running `pc.p` still reproduces it
+  byte for byte. New suite `tests/test_kernel_hw.py` (boots `examples/bare/interrupts.p` in QEMU, checks the
+  machine code patterns and ten rejections). 16 suites in `tests/run_all.sh`.
 
 ## 1.0.0 (2026-12-16)
 

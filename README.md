@@ -5,10 +5,10 @@
 </p>
 
 <p align="center">
-<a href="CHANGELOG.md"><img src="https://img.shields.io/badge/release-1.0.0-7FDCFF?style=flat-square&labelColor=111832" alt="release 1.0.0"></a>
+<a href="CHANGELOG.md"><img src="https://img.shields.io/badge/release-1.1.0-7FDCFF?style=flat-square&labelColor=111832" alt="release 1.1.0"></a>
 <a href="LICENSE"><img src="https://img.shields.io/badge/licence-MIT-EEF2FF?style=flat-square&labelColor=111832" alt="MIT licence"></a>
 <img src="https://img.shields.io/badge/targets-x86--64%20%C2%B7%20AArch64%20%C2%B7%20RISC--V%20%C2%B7%20bare%20metal-A86BFF?style=flat-square&labelColor=111832" alt="targets">
-<img src="https://img.shields.io/badge/tests-15%20suites-5DFF9B?style=flat-square&labelColor=111832" alt="15 test suites">
+<img src="https://img.shields.io/badge/tests-16%20suites-5DFF9B?style=flat-square&labelColor=111832" alt="16 test suites">
 </p>
 
 <p align="center">

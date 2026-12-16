@@ -63,8 +63,22 @@ qemu-system-x86_64 -kernel hello.bin -debugcon stdio -device isa-debug-exit,ioba
 The test suite boots this kernel in QEMU and checks both its debug-console output and the exit
 code it sends to the power-off port.
 
-Still to come for a real NeOS kernel: an interrupt descriptor table and interrupt handlers
-(needs an `iret` function form), memory above 4 GiB, and SMP start-up.
+### Kernel forms (P-Type 1.1)
+
+These are what the NeOS kernel is written with (all need `!hw`; see `examples/bare/interrupts.p`):
+
+| form | meaning |
+|---|---|
+| `fn h isr !hw` / `fn h esr !hw` | interrupt function: saves all registers, returns with `iretq`; `esr` for vectors that push an error code. No parameters, no result, cannot be called. |
+| `a = iframe` | address of the saved frame inside a handler: words 0-14 are r15..rax, 15 error code, 16 rip, 17 cs, 18 rflags, 19 rsp, 20 ss |
+| `lidt b`, `lgdt b`, `ltr s`, `invlpg a`, `int3`, `int N` | descriptor tables and the task register take a buf (limit = its length - 1); `int` needs a constant |
+| `x = cr0/cr2/cr3/cr4`, `setcr0/setcr3/setcr4 v` | control registers |
+| `x = rdmsr n`, `wrmsr n v`, `x = cpuid leaf reg`, `x = rflags` | model-specific registers, cpuid (reg 0-3 = eax ebx ecx edx), flags |
+| `w = phys addr len` | a bounds-checked buf over any address: frames above 4 GiB, page tables, the interrupt frame |
+| `x = addr b`, `x = fnaddr f`, `x = dataend` | address of a buf, of a function, end of the statics |
+| `x = mbinfo`, `x = mbmagic` | multiboot info pointer and magic from the boot loader |
+
+Still to come: SMP start-up, a ring-3 `iret` form, and an AArch64 bare-metal target.
 
 ## What it does not do yet (honest list)
 
