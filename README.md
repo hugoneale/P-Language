@@ -125,9 +125,9 @@ both forms mix freely. The full grammar is in [docs/LANGUAGE.md](docs/LANGUAGE.m
 
 ## The family
 
-<p align="center"><img src="docs/img/family.png" alt="The P-Type family: twelve sister languages, each lit by one colour of the spectrum" width="100%"></p>
+<p align="center"><img src="docs/img/family.png" alt="The P-Type family: thirteen sister languages, each lit by one colour of the spectrum" width="100%"></p>
 
-Twelve sister languages share one compiler, one verifier and one binary format, so a driver in sP,
+Thirteen sister languages share one compiler, one verifier and one binary format, so a driver in sP,
 a test in tP and a model in aP link together with no glue. Each takes one colour from the
 spectrum of the glass P, on its letter only.
 
@@ -216,7 +216,7 @@ Python reference toolchain produces the same bytes, so each checks the other.
 |---|---|
 | [Language reference](docs/LANGUAGE.md) | the core form, compact P-Type and every construct |
 | [Guide](docs/GUIDE.md) | writing your first programs |
-| [The family](docs/FAMILY.md) | the twelve sister languages |
+| [The family](docs/FAMILY.md) | the thirteen sister languages |
 | [AI brief](docs/AI-PROMPT.md) | the one page a model needs |
 | [Standard library](docs/STDLIB.md) | `std/` |
 | [dP](docs/dP.md) and [effects](docs/dP-effects.md) | the design language |

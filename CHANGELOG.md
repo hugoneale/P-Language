@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **oP, Motion P-Type** (the thirteenth sister). Easing curves, springs and choreographies (`anim`, `track`, `play`) that compile to
+  integer-only core P on `lib/op.p`. Retargeting a moving value is smooth and springs keep their velocity. `p op FILE` expands the
+  sugar for the self-hosted compiler. See [docs/MOTION.md](docs/MOTION.md).
+
 ## 1.0.0 (2026-12-16)
 
 The first numbered release of P-Type and its twelve sister languages.

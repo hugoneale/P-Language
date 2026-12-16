@@ -12,7 +12,7 @@
   design ... enddesign          dP block, extracted (not part of the P program)
 """
 import os, re, shlex
-import pexpr
+import pexpr, pmo
 from pcore import PError
 
 STD = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'std')
@@ -101,7 +101,7 @@ def expand(src, ctx, alias=None, fname='<input>'):
             continue
         if s.startswith('fn '):
             s = pexpr.fn_line(s)             # untyped params are i64; buf16/buf32/buf64 set the width of s[i]
-        low = pexpr.lower(s, n)              # compact statements (a + b, s[i], f(x), if a < b) become core lines
+        low = None if re.match(r'^\w+\s*=\s*(value|moving)\b', s) else pexpr.lower(s, n)              # compact statements (a + b, s[i], f(x), if a < b) become core lines
         if low is not None:
             lines[i:i] = low; meta[i:i] = [(n, meta[i - 1][1])] * len(low); continue
         t = s.replace(',', ' ').split()
@@ -119,6 +119,11 @@ def expand(src, ctx, alias=None, fname='<input>'):
             while i < len(lines) and _strip(lines[i]) != 'enddesign':
                 block.append(lines[i]); i += 1
             i += 1; ctx.designs.append('\n'.join(block)); continue
+        if k == 'use' and len(t) == 2 and t[1] == 'motion':
+            if not pmo.STATE.runtime:
+                pmo.STATE.runtime = True
+                out.adopt(expand(open(os.path.join(os.path.dirname(STD), 'lib', 'op.p')).read(), ctx, None, 'lib/op.p'))
+            continue
         if k == 'use':
             spec = t[1]; al = t[3] if len(t) >= 4 and t[2] == 'as' else spec.split('.')[-1]
             out.adopt(load_module(spec, al, ctx)); continue
@@ -181,6 +186,20 @@ def expand(src, ctx, alias=None, fname='<input>'):
                 return mp[w] if w in mp else (mp[w[1:]] if w[1:] in mp else f'_m{uid}_{w[1:]}')
             exp = [re.sub(r'\$[A-Za-z_]\w*|(?<![\w.])[A-Za-z_]\w*(?![\w.])', lambda m: sub(m) if (m.group(0) in mp or m.group(0).startswith('$')) else m.group(0), b) for b in body]
             lines[i:i] = exp; meta[i:i] = [(n, f'expand {" ".join(t[1:])}')] * len(exp); continue
+        # ---------------- oP (Motion P-Type): slots, springs, eases and choreographies, compiled to calls on lib/op.p
+        if k in ('slot', 'spring', 'motion') and len(t) >= 2:
+            pmo.declare(t, n, out); continue
+        if k == 'anim':
+            if len(t) < 2 or not re.match(r'^[A-Za-z_]\w*$', t[1]): raise PError(f"line {n}: anim NAME [PARAM ...]")
+            body = []
+            while True:
+                if i >= len(lines): raise PError(f"line {n}: anim {t[1]} has no 'endanim'")
+                ls = _strip(lines[i]); i += 1
+                if ls == 'endanim': break
+                if ls: body.append((i, ls.replace(',', ' ').split()))
+            pmo.anim_block(t[1], t[2:], body, n, out); continue
+        if k in ('play', 'tick', 'set', 'stop') or (len(t) >= 3 and t[1] == '=' and t[2] in ('value', 'moving')):
+            if pmo.statement(t, n, out): continue
         # ---------------- tP (Test P-Type): tests, fuzzers and benchmarks live next to the code they check
         if k == 'test':                      # test NAME ... endtest  -> fn test_NAME -> i64 (0 = pass, a trap = fail)
             if len(t) < 2 or not re.match(r'^[A-Za-z_]\w*$', t[1]) or not all(c.startswith('!') for c in t[2:]): raise PError(f"line {n}: test NAME [!cap ...]")
@@ -420,7 +439,7 @@ def rewrite_calls(text, aliases):
 
 def preprocess(src, root='.', search=(), path='<input>'):
     """returns (core P text, designs list, dependency paths)"""
-    ctx = Ctx(root, list(search)); DEVICES.clear()
+    ctx = Ctx(root, list(search)); DEVICES.clear(); pmo.reset()
     text = expand(src, ctx, None, path)
     aliases = {m.group(1) for m in re.finditer(r'^\s*([A-Za-z_]\w*)__', text, re.M)} | {k[1] for k in ctx.loaded}
     text = rewrite_calls(text, aliases)

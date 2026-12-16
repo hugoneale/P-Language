@@ -13,7 +13,8 @@
     {"id": "nP", "name": "Network P-Type", "colour": "#4D9BFF", "purpose": "Packets, checksums and protocols", "status": "built", "where": "lib/np.p"},
     {"id": "gP", "name": "General P-Type", "colour": "#6F6BFF", "purpose": "General-purpose apps on the standard library", "status": "built", "where": "std/"},
     {"id": "aP", "name": "AI P-Type", "colour": "#A86BFF", "purpose": "Inference with shape-checked fixed-point tensors", "status": "built", "where": "lib/ap.p"},
-    {"id": "dP", "name": "Design P-Type", "colour": "#E86BFF", "purpose": "Interfaces, glass, frost, Aero, liquid glass and light", "status": "built", "where": "bin/p dp, lib/fx.p"}
+    {"id": "dP", "name": "Design P-Type", "colour": "#E86BFF", "purpose": "Interfaces, glass, frost, Aero, liquid glass and light", "status": "built", "where": "bin/p dp, lib/fx.p"},
+    {"id": "oP", "name": "Motion P-Type", "colour": "#FF6BB5", "purpose": "Fluid animation: easing, springs and choreographies that retarget smoothly", "status": "built", "where": "lib/op.p, anim / track / play"}
   ],
   "specialist": [
     {"id": "hP", "name": "Hardware P-Type", "purpose": "Hardware description and digital logic", "status": "planned"},
