@@ -40,4 +40,4 @@ The tP tests exercise the P-Type functions directly and compare exact IEEE-754 r
 
 ## Scope
 
-This is intentionally a compact four-function scientific/basic calculator proof-of-concept, not a full replacement for a mature desktop calculator. It demonstrates the P-to-dP bridge and gives concrete evidence for where the language ecosystem needs work.
+This is intentionally a compact scientific/basic calculator proof-of-concept, not a full replacement for a mature desktop calculator. It demonstrates the P-to-dP bridge and gives concrete evidence for where the language ecosystem needs work.
