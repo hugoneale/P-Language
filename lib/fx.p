@@ -29,8 +29,8 @@ const KIND_FROST 1
 const KIND_AERO 2
 const KIND_LIQUID 3
 static FXV 512
-static FXA 4194304
-static FXB 4194304
+static FXA 9437184
+static FXB 9437184
 static FXSIN 8192
 static FXFONT 1024
 

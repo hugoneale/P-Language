@@ -30,3 +30,6 @@ arithmetic). 15 suites in `tests/run_all.sh`.
 
 The P-Type family: tP, sP, qP, xP syntax; mP, nP, aP, cP, wP, uP libraries; spectral marks;
 accumulator recursion, fused loop exits, register sharing.
+
+## Unreleased
+- `lib/fx.p`: the FXA and FXB scratch buffers grow from 4 MiB to 9 MiB so a panel can cover a full 1920x1080 frame (needed by the NeOS shell, which blurs maximised windows). Golden frame unchanged.
