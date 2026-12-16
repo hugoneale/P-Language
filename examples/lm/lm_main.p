@@ -46,22 +46,23 @@ endfn
 fn rd_model -> i64 !os
   m = static MODEL
   tot = len m
+  want = 256
   n = 0
-  while lt n tot
-    r0 = sub tot n
+  while lt n want
+    r0 = sub want n
     if gt r0 1048576
       r0 = 1048576
     end
     s = slice m n r0
     r = syscall 0 0 s
     if le r 0
-      break
+      ret n
     end
     n = add n r
     if ge n 256
       want = ld32 m 25
-      if ge n want
-        break
+      if gt want tot
+        ret 0
       end
     end
   end

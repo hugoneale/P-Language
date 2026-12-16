@@ -227,3 +227,9 @@ play open_window now 80
 A track with no `from` starts from where the value is now, and a spring keeps its velocity when it is retargeted, so a
 change of mind turns round smoothly. Time is passed in (`tick now`), so animations are deterministic and testable. Full
 reference: [`MOTION.md`](MOTION.md). Example: [`examples/family/op.p`](../examples/family/op.p).
+
+---
+
+## aP-LM and aP-RX (integer models in P-Type)
+
+See [AP-LM.md](AP-LM.md): `lib/lm.p` runs a Qwen2-architecture language model with 4-bit weights, `lib/rx.p` runs the NeOS Reflex Engine's JEPA-style model, both integer-only so the self-hosted compiler builds them.
