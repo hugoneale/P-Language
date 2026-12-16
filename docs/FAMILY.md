@@ -180,6 +180,13 @@ The life of a NeOS app as a checked state machine: NEW, READY, RUNNING, PAUSED, 
 up as a crash in testing instead of a half-started app in front of the user. It also counts
 launches.
 
+**uW, the widget logic of uP** ([`lib/uw.p`](../lib/uw.p)): everything an app window needs that is not
+pixels. Apps register hit regions while they draw (`uw_hit_add`) and a click asks which one is on top
+(`uw_hit_at`); a bounds-checked line editor (`uw_edit`); list selection and scroll (`uw_list_key`,
+`uw_scroll_to`); decimal and fixed-point number text (`uw_utoa`, `uw_itoa`, `uw_qtoa`, `uw_atoi`); and
+byte-string helpers (`uw_eq`, `uw_copy`, `uw_find`). NeOS builds its apps on it
+([`docs/APPS.md`](https://github.com/hugoneale/NeOS/blob/main/docs/APPS.md) there).
+
 ## <img src="../brand/family/gP-128.png" height="44" alt="gP"> General P-Type
 
 General-purpose apps on the standard library in [`std/`](../std): strings, vectors, hash maps,

@@ -148,4 +148,9 @@ check(r.returncode != 0 and b'assert' in r.stdout + r.stderr, 'aP shape mismatch
 r = p('test', tmpfile('libtests.p', src('lib/cp.p', 'lib/wp.p', 'lib/up.p', 'lib/np.p', 'lib/ap.p', 'examples/family/lib_tests.p')))
 check(r.returncode == 0 and b'0 failures' in r.stdout and r.stdout.count(b'PASS') >= 8, 'library tests ' + r.stdout.decode()[-400:])
 
+# ---- uW (uP widgets): hit regions, line editor, lists, number text; builds with the self-hosted compiler
+r = p('test', tmpfile('uwtests.p', src('lib/uw.p', 'examples/family/uw_tests.p')))
+check(r.returncode == 0 and b'0 failures' in r.stdout and r.stdout.count(b'PASS') >= 5, 'uW tests ' + r.stdout.decode()[-400:])
+selfhost(src('lib/uw.p') + 'fn main -> i64\n  ret 0\nendfn\n', 'uw')
+
 print(f'family: {ok} checks passed')
