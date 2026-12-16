@@ -171,6 +171,7 @@ def track(t, n, out):
 
 def anim_block(name, params, body, n0, out):
     """body: list of (lineno, tokens). Emits fn anim_NAME now params ... endfn"""
+    if 'now' in params: raise PError(f"line {n0}: anim {name}: 'now' is always the first parameter; do not list it")
     if len(params) > 5: raise PError(f"line {n0}: anim {name}: at most 5 parameters besides the time")
     head = f'fn anim_{name} now:i64 ' + ' '.join(f'{p}:i64' for p in params)
     tmp = []

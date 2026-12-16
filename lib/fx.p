@@ -28,9 +28,10 @@ const KIND_BLUR 0
 const KIND_FROST 1
 const KIND_AERO 2
 const KIND_LIQUID 3
+; FXA and FXB hold the blurred backdrop of one panel including its blur margin: (w + 2m) * (h + 2m) * 4 bytes, so 10 MiB fits a 1920x1080 panel (a maximised window)
 static FXV 512
-static FXA 4194304
-static FXB 4194304
+static FXA 10485760
+static FXB 10485760
 static FXSIN 8192
 static FXFONT 1024
 

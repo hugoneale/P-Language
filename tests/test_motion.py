@@ -123,4 +123,5 @@ bad('use motion\nanim a\n  track big[200] to 5 ease out_cubic 100\nendanim\n', '
 bad('use motion\nanim a\nendanim\n', 'has no track')
 bad('use motion\nfn f -> i64\n  x = value ghost\n  ret x\nendfn\n', "no slot named 'ghost'")
 bad('use motion\nspring s stiffness 0 damping 5\n', 'stiffness 0 is outside')
+bad('use motion\nanim a now\n  track x to 5 ease out_cubic 100\nendanim\n', "'now' is always the first parameter")
 print(f'oP: {ok} checks')
