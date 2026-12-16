@@ -5,12 +5,16 @@ Passes (each can be switched off by the self-tuner):
   simplify  constant folding, strength reduction (mul/udiv/urem by powers of two), identities (x+0, x*1, x^x ...)
   prop      constant and copy propagation inside straight-line regions
   dce       removal of values that are never read (loads, divides and calls are kept: they can trap or have effects)
+  accum     accumulator recursion: `x = call self ...; r = add y x; ret r` at the end of a function becomes a loop
+            that carries y in an accumulator (also for mul, xor, and, or). The calls happen in the same order with
+            the same arguments, and wrapping integer arithmetic is associative and commutative, so the result is
+            bit-identical; only the depth of the stack shrinks. This is the rewrite gcc -O2 applies to fib.
 """
 import copy
 from pcore import alu, M64, s64, PError, PTrap
 from px86 import reads, writes, block_ends
 
-DEFAULT = dict(simplify=True, prop=True, dce=True)
+DEFAULT = dict(simplify=True, prop=True, dce=True, accum=True)
 FIELDS = {'set': [2], 'alu': [3, 4], 'ld': [4], 'st': [3, 4], 'slice': [3, 4], 'if': [2, 3], 'assert': [2, 3], 'ret': [1]}
 
 
@@ -108,7 +112,64 @@ def optimize(mod, flags=None, per_fn=None):
             if fl['simplify']: body = [simplify(i) for i in body]
             if fl['prop']: body = prop(body, mod)
             if fl['dce']: body = dce(body, mod)
+        if fl['accum']:
+            body = accumulate(f, out.funcs.index(f), body, mod) or body
         f.body = body
+    return out
+
+
+# ---------------------------------------------------------------- accumulator recursion
+PEEL = False
+ACC_OPS = {'add': 0, 'mul': 1, 'xor': 0, 'or': 0, 'and': -1}
+
+
+def accumulate(f, fi, body, mod, max_slots=24):
+    """Returns the rewritten body, or None when the function does not have the shape (see the module docstring)."""
+    if f.ret != 'i' or any(t != 'i' for t in f.params) or len(body) < 3:
+        return None
+    c, a, r = body[-3], body[-2], body[-1]
+    if not (c[0] == 'call' and c[1] == fi and c[2] is not None and a[0] == 'alu' and a[1] in ACC_OPS
+            and r[0] == 'ret' and r[1] == ('r', a[2])):
+        return None
+    x = c[2]
+    if a[3] == ('r', x): y = a[4]
+    elif a[4] == ('r', x): y = a[3]
+    else: return None
+    if y == ('r', x) or y is None:
+        return None
+    depth = 0                                            # the tail call must be at the top level of the function
+    for ins in body[:-3]:
+        if ins[0] in ('loop', 'if'): depth += 1
+        elif ins[0] == 'end': depth -= 1
+    if depth != 0:
+        return None
+    if any(i[0] in ('break', 'cont') for i in body[:-3]) and not any(i[0] == 'loop' for i in body[:-3]):
+        return None
+    n = len(f.params)
+    top = _max_slot_calls(f, mod)
+    acc, tmp = top, top + 1
+    argt = list(range(top + 2, top + 2 + n))
+    if top + 2 + n > max_slots:
+        return None
+    op, ident = a[1], ACC_OPS[a[1]]
+    out = []
+    if PEEL and body[0][0] == 'if' and body[1][0] == 'ret' and body[2][0] == 'end' and body[1][1] is not None:
+        out += list(body[:3])                            # a leading base case is tested once before the loop (acc is
+                                                         # still the identity there, so it returns the value as is);
+                                                         # the backend's shrink-wrapping then applies to it
+    out += [('set', acc, ('i', ident)), ('loop',)]
+    for ins in body[:-3]:
+        if ins[0] == 'ret':
+            if ins[1] is None: return None
+            out += [('alu', op, tmp, ('r', acc), ins[1]), ('ret', ('r', tmp))]
+        else:
+            out.append(ins)
+    out.append(('alu', op, acc, ('r', acc), y))          # y is ready; the self-call becomes the next turn of the loop
+    for j, arg in enumerate(c[3]):
+        out.append(('set', argt[j], arg))
+    for j in range(n):
+        out.append(('set', j, ('r', argt[j])))
+    out += [('cont',), ('end',), ('ret', ('r', acc))]
     return out
 
 

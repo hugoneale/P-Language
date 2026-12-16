@@ -11,6 +11,8 @@
   p tune FILE FN SPEC...                genetic search of compiler genes for FN, e.g. b:1000000 i:0 ; records into profiles.json
   p targets                             show host, backends and what is tested
   p dp FILE.dp [-o out.html|out.svg]    render a dP design file (see docs/dP.md)
+  p test FILE [--bench]                 tP: run test blocks (VM and native), fuzz targets (VM vs native) and benchmarks
+  p x SCRIPT.xp                         xP: run a script (top-level statements, say/print built-ins)
 Exit code 0 = ok, 1 = rejected or trapped."""
 import sys, os, re, json, platform, ctypes, mmap, struct
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
@@ -104,6 +106,142 @@ class Native:
 def run_native(mod, name, raw, back):
     return Native(mod, back).call(name, raw)
 
+XP_PRELUDE = """static __XPN 32
+fn xp_print n:i64 !os
+  b = static __XPN
+  i = 30
+  neg = 0
+  x = n
+  if lt x 0
+    neg = 1
+    x = sub 0 x
+  end
+  st8 b 31 10
+  loop
+    d = urem x 10
+    d = add d 48
+    st8 b i d
+    x = udiv x 10
+    if eq x 0
+      break
+    end
+    i = sub i 1
+  end
+  if ne neg 0
+    i = sub i 1
+    st8 b i 45
+  end
+  k = sub 32 i
+  w = slice b i k
+  syscall 1 1 w
+endfn
+"""
+DECL = ('fn', 'const', 'static', 'struct', 'enum', 'table', 'bytes', 'use', 'import', 'mmio', 'device', 'sig', 'macro', 'test', 'bench', 'fuzz', 'pragma')
+def xp_translate(src):
+    """xP (Shell P-Type) script -> P-Type: declarations stay, top-level statements become main (with !os),
+    `say "text"` writes a line, `print X` writes a number."""
+    decl, body, strs, depth = [], [], [], 0
+    for raw in src.splitlines():
+        line = raw.split(';')[0].rstrip() if not raw.lstrip().startswith('say') else raw.rstrip()
+        t = line.split()
+        if not t: continue
+        if depth == 0 and t[0] in DECL:
+            if t[0] in ('fn', 'struct', 'enum', 'macro', 'test', 'bench', 'device') and not (t[0] in ('struct', 'enum') and t[-1] == 'end'):
+                depth = 1
+            decl.append(line); continue
+        if depth:
+            decl.append(line)
+            if t[0] in ('endfn', 'endmacro', 'endtest', 'endbench') or (t[0] == 'end' and decl_kind_closes(decl)): depth = 0
+            continue
+        m = re.match(r'\s*say\s+"((?:[^"\\]|\\.)*)"\s*$', line)
+        if m:
+            data = m.group(1).encode().decode('unicode_escape').encode('latin-1') + b'\n'
+            k = len(strs); strs.append(len(data))
+            body.append(f'__sb = static __XS{k}')
+            for j in range(0, len(data), 8):
+                body.append(f'st64 __sb {j // 8} {int.from_bytes(data[j:j + 8].ljust(8, bytes(1)), "little")}')
+            body.append(f'__sw = slice __sb 0 {len(data)}'); body.append('syscall 1 1 __sw'); continue
+        if t[0] == 'print' and len(t) == 2:
+            body.append(f'call xp_print {t[1]}'); continue
+        body.append(line)
+    out = [XP_PRELUDE] + [f'static __XS{k} {(n + 7) // 8 * 8}' for k, n in enumerate(strs)] + decl
+    out += ['fn main -> i64 !os'] + ['  ' + b for b in body] + ['  ret 0', 'endfn']
+    return '\n'.join(out) + '\n'
+
+def decl_kind_closes(decl):
+    """an `end` closes a struct/enum/device block, not an if/loop inside a fn"""
+    for l in reversed(decl[:-1]):
+        k = l.split()[0] if l.split() else ''
+        if k in ('fn', 'test', 'bench', 'macro'): return False
+        if k in ('struct', 'enum', 'device'): return True
+    return False
+
+def run_tests(mod, info, bench, rfmt):
+    """tP: every `test` runs on the VM and natively and must pass on both; every `fuzz FN N` calls FN with N argument
+    tuples (edge values and random) on both and needs identical results with no trap; `bench` blocks are timed natively."""
+    import random, time
+    tests = [f.name for f in mod.funcs if f.name.startswith('test_')]
+    fuzzes = [(f.name, int(f.name.split('_')[1]), f.name.split('_', 2)[2]) for f in mod.funcs if re.match(r'fuzz_\d+_', f.name)]
+    benches = [f.name for f in mod.funcs if f.name.startswith('bench_')]
+    native = host_has_native() and not mod.imports
+    results, fails = [], 0
+    def in_child(fn):
+        rd, wr = os.pipe(); pid = os.fork()
+        if pid == 0:
+            os.close(rd)
+            try: os.write(wr, json.dumps(fn()).encode())
+            except BaseException as e: os.write(wr, json.dumps({'error': str(e)}).encode())
+            finally: os._exit(0)
+        os.close(wr); data = b''
+        while True:
+            c = os.read(rd, 65536)
+            if not c: break
+            data += c
+        os.close(rd); _, st = os.waitpid(pid, 0)
+        if not data: return {'trap': f'signal {os.WTERMSIG(st) if os.WIFSIGNALED(st) else "?"}'}
+        return json.loads(data)
+    for name in tests:
+        try: run_vm(mod, name, []); vm = 'pass'
+        except PTrap as e: vm = f'trap: {e}'
+        nat = 'skipped'
+        if native:
+            r = in_child(lambda: Native(mod, info['back']).call(name, []))
+            nat = 'pass' if not isinstance(r, dict) else ('trap: ' + r.get('trap', r.get('error', '')))
+        ok = vm == 'pass' and nat in ('pass', 'skipped'); fails += not ok
+        results.append(dict(kind='test', name=name[5:], ok=ok, vm=vm, native=nat))
+    rng = random.Random(1)
+    EDGE = [0, 1, 2, 3, 7, 8, 63, 64, 255, 256, 65535, 2**31 - 1, 2**31, 2**32 - 1, 2**63 - 1, 2**63, 2**64 - 1, 2**64 - 2]
+    for fname, runs, target in fuzzes:
+        fi = mod.func(target)
+        if fi is None or any(t != 'i' for t in mod.funcs[fi].params):
+            results.append(dict(kind='fuzz', name=target, ok=False, why='fuzz targets take integer parameters only')); fails += 1; continue
+        np_ = len(mod.funcs[fi].params)
+        argsets = [[rng.choice(EDGE) if rng.random() < 0.3 else rng.getrandbits(64) for _ in range(np_)] for _ in range(runs)]
+        vmr = []
+        for a in argsets:
+            try: vmr.append(run_vm(mod, target, list(a)) & M64)
+            except PTrap as e: vmr.append('trap: ' + str(e))
+        natr = in_child(lambda: [Native(mod, info['back']).call(target, a) & M64 for a in argsets]) if native else vmr
+        bad = [(a, v, w) for a, v, w in zip(argsets, vmr, natr if isinstance(natr, list) else [natr] * runs) if v != w or isinstance(v, str)]
+        ok = not bad; fails += not ok
+        results.append(dict(kind='fuzz', name=target, ok=ok, runs=runs, first_failure=None if ok else dict(args=bad[0][0], vm=bad[0][1], native=bad[0][2])))
+    if bench and native:
+        for name in benches:
+            r = in_child(lambda: [(lambda n_: (time.perf_counter(), n_.call(name, []), time.perf_counter()))(Native(mod, info['back'])) for _ in range(5)])
+            ms = min((b - a) * 1000 for a, _, b in r) if isinstance(r, list) else None
+            results.append(dict(kind='bench', name=name[6:], ok=ms is not None, ms=ms))
+    if rfmt != 'text':
+        print(json.dumps(dict(ok=fails == 0, results=results)))
+    else:
+        for r in results:
+            mark = 'PASS' if r['ok'] else 'FAIL'
+            if r['kind'] == 'test': print(f"{mark} test {r['name']}   vm: {r['vm']}   native: {r['native']}")
+            elif r['kind'] == 'fuzz': print(f"{mark} fuzz {r['name']}   {r.get('runs', 0)} runs, VM and native agree" + ('' if r['ok'] else f"   first failure: {r.get('first_failure') or r.get('why')}"))
+            else: print(f"BENCH {r['name']}   {r['ms']:.3f} ms (best of 5, native)")
+        nt = sum(r['kind'] == 'test' for r in results); nf = sum(r['kind'] == 'fuzz' for r in results)
+        print(f"tP: {nt} tests, {nf} fuzz targets, {sum(r['kind'] == 'bench' for r in results)} benchmarks, {fails} failures")
+    return 1 if fails else 0
+
 FMT_OPEN = ('loop', 'if', 'for', 'while', 'switch', 'fn', 'struct', 'enum')
 def fmt(text):
     out, d = [], 0
@@ -159,6 +297,22 @@ def main(argv):
         return 0
     if not rest: print(__doc__); return 1
     path = rest[0]
+    if cmd == 'x':
+        import tempfile
+        tmp = os.path.join(os.path.dirname(os.path.abspath(path)), '.xp_' + os.path.basename(path) + '.p')
+        open(tmp, 'w').write(xp_translate(open(path).read()))
+        try:
+            mod, info = front(tmp)
+        except PError as e:
+            print(f'xP: {e}'); return 1
+        finally:
+            os.remove(tmp)
+        sys.stdout.flush()
+        if host_has_native():
+            r = Native(mod, info['back']).call('main', [])
+        else:
+            r = run_vm(mod, 'main', [], host={'__syscall__': lambda n, *a: (sys.stdout.write(bytes(a[1].b if hasattr(a[1], 'b') else b'').decode()) or 0)})
+        return int(r) & 255
     ppre.MODE = opt('--mode') or os.environ.get('P_MODE') or 'dev'
     rfmt = preport.resolve_format(opt('--format') or ('json' if flag('--json') else None))
     toml = None
@@ -170,7 +324,7 @@ def main(argv):
             toml = tm.get('report', {}).get('level'); ppre.MODE = opt('--mode') or os.environ.get('P_MODE') or tm.get('build', {}).get('mode', ppre.MODE)
     except Exception: pass
     try:
-        mod, info = front(path, inline=not flag('--no-inline'), learn=not flag('--no-learn'), keep_all=flag('--keep-all'))
+        mod, info = front(path, inline=not flag('--no-inline'), learn=not flag('--no-learn'), keep_all=flag('--keep-all') or cmd == 'test')
     except (PError, OSError) as e:
         level, _ = preport.resolve_level(opt('--report'), ppre.MODE, ppre.PRAGMAS.get('report'), toml)
         if isinstance(e, PError) and level != 'off':
@@ -187,6 +341,8 @@ def main(argv):
         else:
             print(f'OK: {len(mod.funcs)} fn, {len(mod.imports)} imports, {n} instructions, {len(encode(mod))} bytes as PTH1, {info["inlined"]} call sites inlined, {len(info["designs"])} dP blocks')
         return 0
+    if cmd == 'test':
+        return run_tests(mod, info, flag('--bench'), rfmt)
     if cmd == 'ir':
         for f in mod.funcs:
             print(f'fn {f.name} params={f.params} ret={f.ret} caps={list(f.caps)}  genes: {info["srcs"][f.name]}')

@@ -335,5 +335,20 @@ A handle is a plain integer, so it can be stored in buffers (vtables, callbacks,
 ## RISC-V
 `p build FILE --target riscv64 -o out.bin` produces RV64GC machine code (`compiler/prv64.py`): all 24 values live in registers, A-extension atomics, D/F floating point, the same traps (`ebreak`). It passes the same differential tests as the other backends, including 75 random programs.
 
+## Sister-language syntax
+
+The sister languages add a few forms that the preprocessor lowers to plain P-Type before the
+verifier runs. The full explanation, with examples, is in [FAMILY.md](FAMILY.md).
+
+| form | sister | lowers to |
+|---|---|---|
+| `test NAME [!cap]` ... `expect CC A B` ... `endtest` | tP | `fn test_NAME -> i64` with an `assert` per `expect` |
+| `fuzz FN RUNS` | tP | a marker that `p test` uses to compare the VM and native code on RUNS inputs |
+| `bench NAME` ... `endbench` | tP | `fn bench_NAME`, timed natively by `p test --bench` |
+| `device NAME mmio BASE SIZE` / `device NAME port BASE`, `reg NAME OFF WIDTH [ro\|wo\|rw]`, `end` | sP | an `mmio` region (or port base) and one `const` per register, after checking alignment, size, overlap and width |
+| `x = rd DEV.REG`, `wr DEV.REG V` | sP | an mmio load or store, or `in`/`out`; read-only and write-only are enforced |
+| `x = query AGG BUF Struct[.field] [where Struct.f CC V [and ...]]` | qP | one loop over the struct array (AGG: count, sum, min, max, first) |
+| `.xp` script with top-level statements, `say "text"`, `print X` | xP | `fn main -> i64 !os` around the statements; run with `p x` |
+
 ## Binary format
 Programs that use any of this are written as **PTH2** (PTH1 plus a region table and function-pointer tables, and new opcodes); PTH1 files still load. The decoder and verifier reject corrupt input (tested with 400 corrupted binaries).

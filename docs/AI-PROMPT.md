@@ -40,3 +40,9 @@ Typical verifier messages and fixes: `unknown value 'x'` (declare it earlier / w
 
 10. Reuse: `macro N a b ... endmacro` + `expand N x y`; fallible functions return negative errno (-28 full, -22 invalid) and callers write `x = try call f a`; `uadd_chk/sadd_chk/...` trap on overflow; `dispatch NAME a:i64 -> i64 : f1 f2` replaces function pointers; `dassert` is dropped in release.
 11. Errors: run with `--report verbose --format ai` to get one JSON object with `code`, `file`, `line`, `source`, `fixes`, `values` (the operands of the failing statement), `stack`. `p explain CODE` explains any code; `p bundle FILE FN ARGS -o bug.json` makes a reproducible bug report. See docs/ERRORS.md.
+12. Sister languages (all lower to plain P-Type; see docs/FAMILY.md):
+    - tP: `test NAME` ... `expect CC A B` ... `endtest`; `fuzz FN RUNS` (integer params; VM and native must agree); `bench NAME` ... `endbench`. Run `p test file.p [--bench]`.
+    - sP: `device NAME mmio BASE SIZE` or `device NAME port BASE`, then `reg NAME OFFSET WIDTH [ro|wo|rw]` lines, then `end`. Use `x = rd DEV.REG` and `wr DEV.REG V` inside `!hw` functions.
+    - qP: `x = query count|sum|min|max|first BUF Struct[.field] [where Struct.field CC V [and ...]]` (first gives the index or -1).
+    - xP: a `.xp` script: declarations plus top-level statements, `say "text"`, `print X`; run `p x script.xp`.
+    - Libraries: lib/mp.p (audio), lib/np.p (packets), lib/ap.p (tensors), lib/cp.p (numeric), lib/wp.p (HTTP), lib/up.p (app lifecycle), lib/fx.p (dP rendering). Put the library text in front of your file (`cat lib/ap.p mine.p`).

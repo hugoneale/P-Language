@@ -1,0 +1,22 @@
+; xP (Shell P-Type): scripts with no boilerplate. Top-level statements run in order; declarations work as usual.
+;   bin/p x examples/family/xp.xp
+fn fib n:i64 -> i64
+  a = 0
+  b = 1
+  for i 0 n
+    t = add a b
+    a = b
+    b = t
+  end
+  ret a
+endfn
+
+say "xP: hello from a P-Type script"
+say "first ten Fibonacci numbers:"
+for i 0 10
+  f = call fib i
+  print f
+end
+n = syscall 39
+say "this script's process id is:"
+print n
