@@ -125,6 +125,7 @@ state expression = ""
 state fresh = true
 state has_dot = false
 state error = ""
+state result = 0
 
 fn input_digit(k) {
   if error != "" { display = "0"; error = "" }
