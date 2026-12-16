@@ -116,11 +116,16 @@ def track(t, n, out):
     """one track line inside an anim -> core lines"""
     S = STATE
     if len(t) < 5 or t[0] != 'track': raise PError(f"line {n}: track NAME [from A] to B  spring S | ease KIND MS | motion M  [after MS] [stagger MS]")
-    m = re.match(r'^([A-Za-z_]\w*)(?:\[(\d+)\])?$', t[1])
-    if not m: raise PError(f"line {n}: track NAME  |  track NAME[COUNT]  (a literal count animates every entry)")
-    name, count = m.group(1), int(m.group(2) or 1)
+    m = re.match(r'^([A-Za-z_]\w*)(?:\[(\d+|[A-Za-z_]\w*)\])?$', t[1])
+    if not m: raise PError(f"line {n}: track NAME  |  track NAME[COUNT]  |  track NAME[var]  (a literal count animates every entry, a name picks one)")
+    name, elem = m.group(1), None
+    if m.group(2) and not m.group(2).isdigit():
+        if name not in S.slots: raise PError(f"line {n}: track {t[1]}: declare the array first with 'slot {name}[N]'")
+        elem = m.group(2); count = 1
+    else:
+        count = int(m.group(2) or 1)
     base, cnt = S.alloc(name, count, n)
-    if count == 1 and cnt > 1: count = cnt
+    if elem is None and count == 1 and cnt > 1: count = cnt
     r = t[2:]
     frm = None
     if r[0] == 'from':
@@ -155,7 +160,7 @@ def track(t, n, out):
         out += [f'for {u}i 0 {count}', f'  {u}s = add {sid} {u}i', f'  {u}d = mul {u}i {stag}', f'  {u}d = add {u}d {after}']
         ind = '  '
     else:
-        out += [f'{u}s = {sid}', f'{u}d = {after}']; ind = ''
+        out += [f'{u}s = add {sid} {elem}' if elem else f'{u}s = {sid}', f'{u}d = {after}']; ind = ''
     if frm is not None: out += [f'{ind}{u}f = shl {frm} 16', f'{ind}call mo_set_raw {u}s {u}f']
     if kind == 'spring':
         k, c = S.springs[sp]; out.append(f'{ind}call mo_spring {u}s {u}t {k} {c} now {u}d')

@@ -515,3 +515,30 @@ fn mo_tick now:i64
     end
   end
 endfn
+
+; where slot id is heading (16.16): the target of its tween or spring
+fn mo_target id:i64 -> i64
+  m = static MOS
+  b = shl id 4
+  i = add b 4
+  v = ld64 m i
+  r = ld64 m b
+  i = add b 2
+  md = ld64 m i
+  if eq md 0
+    ret r
+  end
+  ret v
+endfn
+
+; make slot id chase a whole-number target as a spring. Call it every frame: it does nothing while the target is unchanged, and
+; when the target changes it retargets from the current position AND velocity, so a window that is dragged, let go and dragged
+; again never stops dead.
+fn mo_follow id:i64 px:i64 k:i64 c:i64 now:i64
+  want = shl px 16
+  t = call mo_target id
+  if eq t want
+    ret
+  end
+  call mo_spring id want k c now 0
+endfn

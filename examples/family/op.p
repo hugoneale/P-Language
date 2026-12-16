@@ -1,6 +1,7 @@
 ; oP (Motion P-Type): fluid animation in a few lines. Build and test: bin/p test examples/family/op.p
 use motion
 
+slot cell[4]
 spring snappy stiffness 220 damping 26
 spring soft stiffness 120 damping 22
 motion glide ease out_quint 320
@@ -73,4 +74,38 @@ test spring_settles_alone
   expect eq p 100
   b = call mo_busy 3
   expect eq b 0
+endtest
+
+anim pick i
+  track cell[i] from 0 to 100 ease out_cubic 100
+endanim
+test element_track_moves_one_slot
+  call mo_init
+  play pick 0 2
+  for t 0 150
+    tick t
+  end
+  a = value cell[2]
+  b = value cell[1]
+  expect eq a 100
+  expect eq b 0
+endtest
+test follow_chases_without_jumping
+  call mo_init
+  call mo_set 5 0
+  call mo_follow 5 100 170 26 0
+  for t 0 60
+    call mo_tick t
+  end
+  mid = call mo_px 5
+  expect gt mid 0
+  expect lt mid 100
+  call mo_follow 5 0 170 26 60
+  v = call mo_vel 5
+  expect gt v 0
+  for t 60 3000
+    call mo_tick t
+  end
+  end_ = call mo_px 5
+  expect eq end_ 0
 endtest

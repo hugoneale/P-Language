@@ -41,7 +41,7 @@ busy = moving                                ; 0 when everything has come to res
 | `spring NAME stiffness K damping C` | mass 1. Critical damping is `C = 2*sqrt(K)`; below that it bounces |
 | `motion NAME ease KIND MS` | a reusable ease and duration |
 | `anim NAME [PARAM ...]` / `endanim` | a choreography, at most 5 parameters besides the time |
-| `track NAME[N] [from A] to B ...` | `spring S`, `ease KIND MS` or `motion M`; then `after MS` and `stagger MS` (arrays only) |
+| `track NAME[N\|var] [from A] to B ...` | `[N]` animates every entry of an array, `[var]` just one (declare the array with `slot NAME[N]` first); `spring S`, `ease KIND MS` or `motion M`; then `after MS` and `stagger MS` (arrays only) |
 | `play NAME NOW [ARG ...]` | start it |
 | `tick NOW`, `set NAME V`, `stop NAME` | advance the clock, jump a slot, freeze a slot |
 | `x = value NAME[i]`, `x = moving [NAME]` | read back |
@@ -66,3 +66,9 @@ bin/p op shell/motion.p -o build/motion.p && cat build/motion.p kernel.p | boots
 Unknown ease or spring, a zero or huge duration, a stiffness of 0, an anim with no track, a stagger on a single slot, running
 out of slots, and reading a slot that was never declared are all refused with a message that names the fix. Tests:
 `tests/test_motion.py` (53 checks) and the tP tests in `examples/family/op.p`.
+
+## Following a moving target
+
+`mo_follow slot px k c now` is for values that change every frame under your hand, such as a window that is dragged, snapped or
+resized. Call it once per frame with the target: nothing happens while the target is the same, and when it changes the slot
+springs to the new target from its current position and velocity.
