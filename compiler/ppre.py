@@ -82,6 +82,7 @@ class Out(list):
 
 CHK = ('uadd_chk', 'usub_chk', 'umul_chk', 'sadd_chk', 'ssub_chk')
 PRAGMAS = {}
+DEVICES = {}
 MODE = 'dev'   # dev | test | release; release removes `dassert` lines
 
 def expand(src, ctx, alias=None, fname='<input>'):
@@ -174,6 +175,111 @@ def expand(src, ctx, alias=None, fname='<input>'):
                 return mp[w] if w in mp else (mp[w[1:]] if w[1:] in mp else f'_m{uid}_{w[1:]}')
             exp = [re.sub(r'\$[A-Za-z_]\w*|(?<![\w.])[A-Za-z_]\w*(?![\w.])', lambda m: sub(m) if (m.group(0) in mp or m.group(0).startswith('$')) else m.group(0), b) for b in body]
             lines[i:i] = exp; meta[i:i] = [(n, f'expand {" ".join(t[1:])}')] * len(exp); continue
+        # ---------------- tP (Test P-Type): tests, fuzzers and benchmarks live next to the code they check
+        if k == 'test':                      # test NAME ... endtest  -> fn test_NAME -> i64 (0 = pass, a trap = fail)
+            if len(t) < 2 or not re.match(r'^[A-Za-z_]\w*$', t[1]) or not all(c.startswith('!') for c in t[2:]): raise PError(f"line {n}: test NAME [!cap ...]")
+            out.append(' '.join([f'fn test_{t[1]} -> i64'] + t[2:])); continue
+        if k == 'endtest':
+            out.append('ret 0'); out.append('endfn'); continue
+        if k == 'expect':                    # expect CC A B : an assertion that names itself in the report
+            if len(t) != 4: raise PError(f"line {n}: expect CC A B   (e.g. expect eq x 42)")
+            out.append('assert ' + ' '.join(t[1:])); continue
+        if k == 'bench':                     # bench NAME ... endbench -> fn bench_NAME -> i64, timed natively by `p test --bench`
+            out.append(f'fn bench_{t[1]} -> i64'); continue
+        if k == 'endbench':
+            out.append('ret 0'); out.append('endfn'); continue
+        if k == 'fuzz':                      # fuzz FN RUNS : differential VM vs native on random arguments, no trap allowed
+            if len(t) != 3: raise PError(f"line {n}: fuzz FN RUNS")
+            out.append(f'fn fuzz_{int(t[2], 0)}_{t[1]} -> i64'); out.append('ret 0'); out.append('endfn'); continue
+        # ---------------- sP (System P-Type): device descriptions with register maps, checked at compile time
+        if k == 'device':                    # device NAME mmio BASE SIZE | device NAME port BASE ; then reg NAME OFFSET WIDTH ... end
+            if len(t) < 4 or t[2] not in ('mmio', 'port'): raise PError(f"line {n}: device NAME mmio BASE SIZE  |  device NAME port BASE")
+            name, kind, base = t[1], t[2], int(t[3], 0)
+            size = int(t[4], 0) if kind == 'mmio' else 0x10000 - base
+            if kind == 'mmio':
+                if len(t) != 5: raise PError(f"line {n}: device NAME mmio BASE SIZE")
+                out.append(f'mmio {name} {hex(base)} {size}')
+            regs = {}
+            while True:
+                if i >= len(lines): raise PError(f"line {n}: device {name} has no 'end'")
+                ls = _strip(lines[i]); i += 1; n2 = i
+                if not ls: continue
+                if ls == 'end': break
+                rt = ls.split()
+                if rt[0] != 'reg' or len(rt) not in (4, 5): raise PError(f"line {n2}: in a device: reg NAME OFFSET WIDTH [ro|wo|rw]")
+                rn, off, w = rt[1], int(rt[2], 0), int(rt[3], 0)
+                mode = rt[4] if len(rt) == 5 else 'rw'
+                if w not in (1, 2, 4, 8) or (kind == 'port' and w == 8): raise PError(f"line {n2}: register {rn}: width must be 1, 2, 4{' or 8' if kind == 'mmio' else ''} bytes")
+                if off % w: raise PError(f"line {n2}: register {name}.{rn} at offset {off} is not aligned to its width {w}")
+                if off + w > size: raise PError(f"line {n2}: register {name}.{rn} ends at {off + w}, past the device size {size}")
+                if mode not in ('ro', 'wo', 'rw'): raise PError(f"line {n2}: register access must be ro, wo or rw")
+                for o_, (oo, ww, _) in regs.items():
+                    if off < oo + ww and oo < off + w: raise PError(f"line {n2}: register {name}.{rn} overlaps {name}.{o_}")
+                regs[rn] = (off, w, mode)
+                out.append(f'const {name}.{rn} {off}')
+            DEVICES[name] = (kind, base, regs)
+            continue
+        if (k == 'wr' and len(t) == 3) or (len(t) == 4 and t[1] == '=' and t[2] == 'rd'):
+            ref = t[1] if k == 'wr' else t[3]
+            if '.' not in ref or ref.split('.')[0] not in DEVICES: raise PError(f"line {n}: {'wr DEVICE.REG VALUE' if k == 'wr' else 'x = rd DEVICE.REG'} (device not declared)")
+            dn, rn = ref.split('.', 1); kind, base, regs = DEVICES[dn]
+            if rn not in regs: raise PError(f"line {n}: device {dn} has no register {rn} (has: {', '.join(regs)})")
+            off, w, mode = regs[rn]
+            if k == 'wr' and mode == 'ro': raise PError(f"line {n}: {dn}.{rn} is read-only")
+            if k != 'wr' and mode == 'wo': raise PError(f"line {n}: {dn}.{rn} is write-only")
+            if kind == 'mmio':
+                out.append(f'__dev = mmio {dn}')
+                if k == 'wr': out.append(f'st{w * 8} __dev {off // w} {t[2]}')
+                else: out.append(f'{t[0]} = ld{w * 8} __dev {off // w}')
+            else:
+                op = {1: 'b', 2: 'w', 4: 'l'}[w]
+                if k == 'wr': out.append(f'out{op} {hex(base + off)} {t[2]}')
+                else: out.append(f'{t[0]} = in{op} {hex(base + off)}')
+            continue
+        # ---------------- qP (Query P-Type): typed queries over arrays of structs, compiled to one loop
+        if len(t) >= 5 and t[1] == '=' and t[2] == 'query':
+            # x = query count|sum|min|max|first BUF Struct[.field] [where Struct.field CC VALUE [and Struct.field CC VALUE]]
+            agg, buf, tgt = t[3], t[4], t[5] if len(t) > 5 else None
+            if agg not in ('count', 'sum', 'min', 'max', 'first') or tgt is None: raise PError(f"line {n}: x = query count|sum|min|max|first BUF Struct[.field] [where Struct.field CC VALUE]")
+            sname = tgt.split('.')[0]
+            if sname not in structs: raise PError(f"line {n}: query over unknown struct '{sname}'")
+            if agg in ('sum', 'min', 'max') and '.' not in tgt: raise PError(f"line {n}: query {agg} needs a field: {sname}.FIELD")
+            conds, rest = [], t[6:]
+            if rest:
+                if rest[0] != 'where': raise PError(f"line {n}: expected 'where' after the query target")
+                rest = rest[1:]
+                while rest:
+                    if len(rest) < 3: raise PError(f"line {n}: where Struct.field CC VALUE")
+                    f_, cc, v_ = rest[:3]; rest = rest[3:]
+                    if f_.split('.')[0] != sname or f_.split('.')[1] not in structs[sname]: raise PError(f"line {n}: '{f_}' is not a field of {sname}")
+                    if cc not in ('eq', 'ne', 'lt', 'le', 'gt', 'ge', 'ult', 'ule', 'ugt', 'uge'): raise PError(f"line {n}: unknown comparison '{cc}'")
+                    conds.append((f_.split('.')[1], cc, v_))
+                    if rest:
+                        if rest[0] != 'and': raise PError(f"line {n}: conditions are joined with 'and'")
+                        rest = rest[1:]
+            tmpn += 1; u = f'_q{tmpn}'
+            out.append(f'{u}n = len {buf}'); out.append(f'{u}n = udiv {u}n {sname}.size')
+            init = {'count': '0', 'sum': '0', 'min': '0x7fffffffffffffff', 'max': '-9223372036854775808', 'first': '-1'}[agg]
+            out.append(f'{u}a = {init}')
+            out.append(f'for {u}i 0 {u}n')
+            out.append(f'  {u}b = mul {u}i {sname}.size')
+            def fld(fn_, dst):
+                o_, w_ = structs[sname][fn_]
+                return [f'  {u}o = add {u}b {o_}', f'  {u}o = shr {u}o {[1, 2, 4, 8].index(w_)}', f'  {dst} = ld{w_ * 8} {buf} {u}o']
+            for f_, cc, v_ in conds:
+                out += fld(f_, f'{u}c'); out.append(f'  if {cc} {u}c {v_}')
+            if agg == 'count': out.append(f'  {u}a = add {u}a 1')
+            elif agg == 'first':
+                out.append(f'  if lt {u}a 0'); out.append(f'    {u}a = {u}i'); out.append('  end')
+            else:
+                out += fld(tgt.split('.')[1], f'{u}v')
+                if agg == 'sum': out.append(f'  {u}a = add {u}a {u}v')
+                else:
+                    out.append(f'  if {"lt" if agg == "min" else "gt"} {u}v {u}a'); out.append(f'    {u}a = {u}v'); out.append('  end')
+            out += ['  end'] * len(conds)
+            out.append('end')
+            out.append(f'{t[0]} = {u}a')
+            continue
         if k == 'dispatch':   # dispatch NAME p:i64 ... -> i64 : f1 f2 f3   (safe indirect call: selector index, traps when out of range)
             if ':' not in t: raise PError(f"line {n}: dispatch NAME PARAM:TYPE... [-> i64] : FN FN ...")
             c = t.index(':'); head, fns = t[2:c], t[c + 1:]
@@ -308,7 +414,7 @@ def rewrite_calls(text, aliases):
 
 def preprocess(src, root='.', search=(), path='<input>'):
     """returns (core P text, designs list, dependency paths)"""
-    ctx = Ctx(root, list(search))
+    ctx = Ctx(root, list(search)); DEVICES.clear()
     text = expand(src, ctx, None, path)
     aliases = {m.group(1) for m in re.finditer(r'^\s*([A-Za-z_]\w*)__', text, re.M)} | {k[1] for k in ctx.loaded}
     text = rewrite_calls(text, aliases)

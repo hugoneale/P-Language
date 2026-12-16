@@ -47,3 +47,18 @@ JetBrains Mono for code. Both are open-source (SIL OFL).
 | `../docs/img/p-type-banner.png` | the GitHub banner |
 | `reference/caustic-p-concept.png` | the concept image Hugo supplied |
 | `src/logo.p`, `src/make_brand.py` | the sources: change the mark by changing the program |
+
+## The family colours
+
+Each sister language takes one colour from the spectrum the P splits light into. Only the small
+prefix letter is coloured; the P is always the same glass P. The source of truth is
+[`family.json`](family.json), and `python3 brand/src/make_family.py` draws every mark
+(`brand/family/<id>.png`, `-128.png`, a swatch) and the family sheet (`docs/img/family.png`).
+
+| | | | |
+|---|---|---|---|
+| cP `#FF4D6D` | mP `#FF7A45` | sP `#FFA62B` | qP `#FFD23F` |
+| uP `#C6F432` | tP `#5DFF9B` | xP `#2EF2C4` | wP `#7FDCFF` |
+| nP `#4D9BFF` | gP `#6F6BFF` | aP `#A86BFF` | dP `#E86BFF` |
+
+P-Type Core is ice (`#EEF2FF`). Specialist extensions are shown in grey until they are built.

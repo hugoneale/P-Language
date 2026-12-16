@@ -1,0 +1,28 @@
+{
+  "note": "The P-Type family. Each sister language takes one colour from the spectrum the caustic P splits light into; only its small prefix letter carries it, and the P is always the same glass P. status: built = in this repository and tested; planned = specified, not built yet.",
+  "core": {"id": "P", "name": "P-Type Core", "colour": "#EEF2FF", "purpose": "The foundation: verified, memory-safe systems language with its own self-hosted compiler", "status": "built"},
+  "primary": [
+    {"id": "cP", "name": "Compute P-Type", "colour": "#FF4D6D", "purpose": "Numeric kernels, SIMD and parallel work", "status": "built", "where": "lib/cp.p"},
+    {"id": "mP", "name": "Media P-Type", "colour": "#FF7A45", "purpose": "Sound synthesis, mixing and media files", "status": "built", "where": "lib/mp.p"},
+    {"id": "sP", "name": "System P-Type", "colour": "#FFA62B", "purpose": "Kernels and drivers: typed device maps and registers", "status": "built", "where": "device / reg / rd / wr"},
+    {"id": "qP", "name": "Query P-Type", "colour": "#FFD23F", "purpose": "Queries over structured data, compiled to one loop", "status": "built", "where": "x = query ..."},
+    {"id": "uP", "name": "User P-Type", "colour": "#C6F432", "purpose": "App lifecycle and user-facing workflow", "status": "built", "where": "lib/up.p"},
+    {"id": "tP", "name": "Test P-Type", "colour": "#5DFF9B", "purpose": "Tests, fuzzing and benchmarks next to the code", "status": "built", "where": "p test"},
+    {"id": "xP", "name": "Shell P-Type", "colour": "#2EF2C4", "purpose": "Scripts and automation without the ceremony", "status": "built", "where": "p x"},
+    {"id": "wP", "name": "Web P-Type", "colour": "#7FDCFF", "purpose": "HTTP and the web: parse, respond, publish dP pages", "status": "built", "where": "lib/wp.p"},
+    {"id": "nP", "name": "Network P-Type", "colour": "#4D9BFF", "purpose": "Packets, checksums and protocols", "status": "built", "where": "lib/np.p"},
+    {"id": "gP", "name": "General P-Type", "colour": "#6F6BFF", "purpose": "General-purpose apps on the standard library", "status": "built", "where": "std/"},
+    {"id": "aP", "name": "AI P-Type", "colour": "#A86BFF", "purpose": "Inference with shape-checked fixed-point tensors", "status": "built", "where": "lib/ap.p"},
+    {"id": "dP", "name": "Design P-Type", "colour": "#E86BFF", "purpose": "Interfaces, glass, frost, Aero, liquid glass and light", "status": "built", "where": "bin/p dp, lib/fx.p"}
+  ],
+  "specialist": [
+    {"id": "hP", "name": "Hardware P-Type", "purpose": "Hardware description and digital logic", "status": "planned"},
+    {"id": "rP", "name": "Robotics P-Type", "purpose": "Sensors and control loops", "status": "planned"},
+    {"id": "vP", "name": "Visual P-Type", "purpose": "3D graphics and procedural visuals", "status": "planned"},
+    {"id": "fP", "name": "Functional P-Type", "purpose": "Functional programming and transformations", "status": "planned"},
+    {"id": "eP", "name": "Embedded P-Type", "purpose": "Microcontrollers and small devices", "status": "planned"},
+    {"id": "pP", "name": "Physics P-Type", "purpose": "Physical units and simulation", "status": "planned"},
+    {"id": "kP", "name": "Crypto P-Type", "purpose": "Cryptography and protocols", "status": "planned"},
+    {"id": "lP", "name": "Logic P-Type", "purpose": "Formal logic and proofs", "status": "planned"}
+  ]
+}

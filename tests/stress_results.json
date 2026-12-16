@@ -1,16 +1,16 @@
 {
- "A parser soup inputs": 919258,
- "B mutants": 18901,
- "B rejected cleanly": 17031,
- "B valid mutants": 1870,
- "B VM runs": 23219,
- "B VM-vs-native comparisons": 753,
- "C optimiser VM comparisons": 9426,
- "C optimised-native comparisons": 1916,
+ "A parser soup inputs": 1326308,
+ "B mutants": 33956,
+ "B rejected cleanly": 30546,
+ "B valid mutants": 3410,
+ "B VM runs": 42330,
+ "B VM-vs-native comparisons": 1350,
+ "C optimiser VM comparisons": 15648,
+ "C optimised-native comparisons": 3139,
  "C instructions removed by the optimiser": "0.1%",
- "D verified mutants": 240,
- "D native runs": 235,
+ "D verified mutants": 631,
+ "D native runs": 624,
  "D unclean crashes": 0,
  "failures": 0,
- "seconds_per_section": 15.0
+ "seconds_per_section": 40.0
 }

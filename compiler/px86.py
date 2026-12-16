@@ -186,7 +186,7 @@ def analyse(mod, f):
     return saves, nochk
 
 
-OPTS = dict(wbase=10, elide=True, pref='auto', wrap=True, split=False)       # backend knobs; the self-tuner searches these per function
+OPTS = dict(wbase=10, elide=True, pref='auto', wrap=True, split=False, fuse=True)       # backend knobs; the self-tuner searches these per function
 
 
 class FnGen:
@@ -735,56 +735,124 @@ class FnGen:
                 weight[sl] = weight.get(sl, 0) + wgt
         slots = set(weight) | set(range(nparam))
         many = max(slots, default=-1) + 1 > 12
-        pool = [7, 6, 2, 1, 8, 9, 10, 11, 3, 12] if many else [7, 6, 2, 1, 8, 9, 10, 11, 3, 12, 13, 14]
-        self.home = {i: ARG[i] for i in range(nparam)}
-        has_call = any(i[0] in ('call', 'callh', 'icall', 'scall', 'vec') for i in body)
-        free = [r for r in pool if r not in self.home.values()]
-        pref = self.opts['pref']
-        callee_first = (pref == 'callee') or (pref == 'auto' and has_call)
-        order = (lambda r: r in CALLER_SAVED) if callee_first else (lambda r: r not in CALLER_SAVED)
-        free.sort(key=order)                                  # with calls prefer callee-saved regs, without prefer caller-saved
-        rest = sorted((sl for sl in slots if sl >= nparam), key=lambda sl: (sl not in bufslots, -weight.get(sl, 0), sl))
-        self.spill_disp = {}
-        crossing = set()
-        inloop, d_ = set(), 0
+        full, reduced = [7, 6, 2, 1, 8, 9, 10, 11, 3, 12, 13, 14], [7, 6, 2, 1, 8, 9, 10, 11, 3, 12]
+        # with more than 12 slots, r13/r14 are kept back to stage spilled values; but once registers are shared
+        # the slots may all fit, so try the whole register file first and keep r13/r14 back only if something spills
+        pools = ([full, reduced] if self.opts.get('share', True) else [reduced]) if many else [full]
+        for pool in pools:
+            self.home = {i: ARG[i] for i in range(nparam)}
+            has_call = any(i[0] in ('call', 'callh', 'icall', 'scall', 'vec') for i in body)
+            free = [r for r in pool if r not in self.home.values()]
+            pref = self.opts['pref']
+            callee_first = (pref == 'callee') or (pref == 'auto' and has_call)
+            order = (lambda r: r in CALLER_SAVED) if callee_first else (lambda r: r not in CALLER_SAVED)
+            free.sort(key=order)                                  # with calls prefer callee-saved regs, without prefer caller-saved
+            rest = sorted((sl for sl in slots if sl >= nparam), key=lambda sl: (sl not in bufslots, -weight.get(sl, 0), sl))
+            self.spill_disp = {}
+            crossing = set()
+            inloop, d_ = set(), 0
+            for j, ins in enumerate(body):
+                if ins[0] == 'loop': d_ += 1
+                if d_: inloop.add(j)
+                if ins[0] == 'end' and d_ and any(b[0] == 'loop' for b in body[:0]): pass
+            lp = []
+            for j, ins in enumerate(body):                        # which instructions sit inside a loop
+                if ins[0] in ('loop', 'if'): lp.append(ins[0])
+                elif ins[0] == 'end': lp.pop()
+                if 'loop' in lp: inloop.add(j)
+                else: inloop.discard(j)
+            for i_, sv in self.saves.items():
+                if i_ in inloop:
+                    crossing |= sv; continue
+                killed, depth, live = set(), 0, set()             # straight scan: read before written => live across the call
+                for ins in body[i_ + 1:]:
+                    live |= (reads(ins, self.mod) - killed)
+                    if ins[0] in ('if', 'loop'): depth += 1
+                    elif ins[0] == 'end': depth -= 1
+                    if depth < 0: depth = 0
+                    if depth == 0 and ins[0] not in ('else', 'end'):
+                        killed |= writes(ins)
+                    if ins[0] in ('ret', 'trap') and depth == 0: break
+                crossing |= (live & sv)
+            split = self.opts.get('split', False) and pref == 'auto'
+            iv = self.intervals(rest, bufslots) if self.opts.get('share', True) else {}
+            shared = {}                                           # register -> intervals of the slots that live in it
+            for sl in rest:
+                if sl in iv:                                      # a register whose values are all dead wherever this
+                    mine = iv[sl]                                 # one is live can hold it too
+                    reg = next((r for r, used in shared.items() if not (used & mine)
+                                and (not split or (r not in CALLER_SAVED) == (sl in crossing))), None)
+                    if reg is not None:
+                        shared[reg] = shared[reg] | mine; self.home[sl] = reg; continue
+                if free and split:
+                    # a value live across a call wants a callee-saved register; one that is not wants a caller-saved one,
+                    # so it costs no push/pop in the prologue (this is what makes short recursive functions cheap)
+                    want_callee = sl in crossing
+                    pick = next((r for r in free if (r not in CALLER_SAVED) == want_callee), free[0])
+                    free.remove(pick)
+                    self.home[sl] = pick
+                elif free:
+                    self.home[sl] = free.pop(0)
+                elif sl in bufslots:
+                    raise PError(f"fn {f.name}: too many live bufs for the register file")
+                else:
+                    self.spill_disp[sl] = -8 * (len(self.spill_disp) + 1)
+                if sl in iv and sl in self.home:
+                    shared[self.home[sl]] = iv[sl]
+            if not self.spill_disp:
+                break
+
+    def intervals(self, slots, bufslots):
+        """Where each integer slot is live, as a set of instruction indexes, from a backward liveness pass over
+        the control-flow graph of the structured body (loops, if/else, break, cont, ret). A slot occupies an
+        instruction if it is live into it or written by it, so a value born where another dies never shares
+        its register. Two slots whose sets are disjoint are never live at the same time and can share."""
+        body = self.f.body
+        end, els = block_ends(body)
+        opener = {e: s_ for s_, e in end.items()}
+        else_of = {e: s_ for s_, e in els.items()}
+        loop_of, stack = {}, []
         for j, ins in enumerate(body):
-            if ins[0] == 'loop': d_ += 1
-            if d_: inloop.add(j)
-            if ins[0] == 'end' and d_ and any(b[0] == 'loop' for b in body[:0]): pass
-        lp = []
-        for j, ins in enumerate(body):                        # which instructions sit inside a loop
-            if ins[0] in ('loop', 'if'): lp.append(ins[0])
-            elif ins[0] == 'end': lp.pop()
-            if 'loop' in lp: inloop.add(j)
-            else: inloop.discard(j)
-        for i_, sv in self.saves.items():
-            if i_ in inloop:
-                crossing |= sv; continue
-            killed, depth, live = set(), 0, set()             # straight scan: read before written => live across the call
-            for ins in body[i_ + 1:]:
-                live |= (reads(ins, self.mod) - killed)
-                if ins[0] in ('if', 'loop'): depth += 1
-                elif ins[0] == 'end': depth -= 1
-                if depth < 0: depth = 0
-                if depth == 0 and ins[0] not in ('else', 'end'):
-                    killed |= writes(ins)
-                if ins[0] in ('ret', 'trap') and depth == 0: break
-            crossing |= (live & sv)
-        split = self.opts.get('split', False) and pref == 'auto'
-        for sl in rest:
-            if free and split:
-                # a value live across a call wants a callee-saved register; one that is not wants a caller-saved one,
-                # so it costs no push/pop in the prologue (this is what makes short recursive functions cheap)
-                want_callee = sl in crossing
-                pick = next((r for r in free if (r not in CALLER_SAVED) == want_callee), free[0])
-                free.remove(pick)
-                self.home[sl] = pick
-            elif free:
-                self.home[sl] = free.pop(0)
-            elif sl in bufslots:
-                raise PError(f"fn {f.name}: too many live bufs for the register file")
+            if ins[0] == 'loop': stack.append(j)
+            loop_of[j] = stack[-1] if stack else None
+            if ins[0] == 'end' and body[opener[j]][0] == 'loop': stack.pop()
+        n = len(body)
+        succ = []
+        for j, ins in enumerate(body):
+            k = ins[0]
+            if k == 'if':
+                succ.append([j + 1, els[j] + 1 if j in els else end[j]])
+            elif k == 'else':
+                succ.append([end[else_of[j]]])
+            elif k == 'end':
+                succ.append([opener[j]] if body[opener[j]][0] == 'loop' else [j + 1])
+            elif k == 'break':
+                succ.append([end[loop_of[j]] + 1])
+            elif k == 'cont':
+                succ.append([loop_of[j]])
+            elif k in ('ret', 'trap'):
+                succ.append([])
             else:
-                self.spill_disp[sl] = -8 * (len(self.spill_disp) + 1)
+                succ.append([j + 1])
+        succ = [[t for t in ss if t < n] for ss in succ]
+        rd = [reads(ins, self.mod) for ins in body]
+        wr = [writes(ins) for ins in body]
+        live = [set() for _ in range(n)]
+        changed = True
+        while changed:
+            changed = False
+            for j in range(n - 1, -1, -1):
+                out = set()
+                for t in succ[j]: out |= live[t]
+                new = rd[j] | (out - wr[j])
+                if new != live[j]:
+                    live[j] = new; changed = True
+        want = {sl for sl in slots if sl not in bufslots}
+        occ = {sl: set() for sl in want}
+        for j in range(n):
+            for sl in (live[j] | wr[j]) & want:
+                occ[sl].add(j)
+        return {sl: frozenset(v) for sl, v in occ.items() if v}
 
     def early_exit(self):
         """Shrink-wrapping: a function that starts with `if cc a b / ret x / end` on its integer parameters
@@ -827,8 +895,9 @@ class FnGen:
         blocks, has_call = [], any(i[0] in ('call', 'icall') for i in body)
         cache = {}                                          # staging reg -> spilled slot it currently mirrors
         fast = self.early_exit()
+        fused = set()                                       # `if / break|cont / end` emitted as one conditional jump
         for i, ins in enumerate(body):
-            if fast and i < 3:
+            if fast and i < 3 or i in fused:
                 continue
             if ins[0] in ('loop', 'else', 'end'):
                 cache.clear()
@@ -906,6 +975,12 @@ class FnGen:
             elif k == 'loop':
                 top, end = self.lab(), self.lab()
                 self.bind(top); blocks.append(['loop', top, end])
+            elif k == 'if' and self.opts.get('fuse', True) and i + 2 < len(body) and body[i + 1][0] in ('break', 'cont') \
+                    and body[i + 2][0] == 'end' and any(b[0] == 'loop' for b in blocks):
+                lp = [b for b in blocks if b[0] == 'loop'][-1]     # a loop exit test: one not-taken branch per turn
+                self.cmp(ins[2], ins[3])                            # instead of a taken branch around a jmp
+                self.jcc(ins[1], lp[2] if body[i + 1][0] == 'break' else lp[1])
+                fused.update((i + 1, i + 2))
             elif k == 'if':
                 els = self.lab()
                 self.cmp(ins[2], ins[3])
@@ -983,6 +1058,9 @@ class FnGen:
         return bytes(pro) + bytes(self.c)
 
 
+FN_ALIGN = 16
+
+
 def compile_module(mod, info, host_addr=None, stack_limit=0, fn_opts=None, aligned_stack=False):
     """Returns (code, {fn name: offset}). Side outputs on compile_module:
       patches      byte offsets of 8-byte stack limits (absolute mode)
@@ -995,6 +1073,9 @@ def compile_module(mod, info, host_addr=None, stack_limit=0, fn_opts=None, align
         if aligned_stack: o['aligned_stack'] = True
         g = FnGen(mod, fi, info[fi], host_addr, stack_limit, o)
         body = g.gen()
+        while len(code) % FN_ALIGN: code.append(0xCC)             # every function starts on a 16-byte boundary: the
+                                                                  # speed of a hot loop no longer depends on the size
+                                                                  # of the functions in front of it (it moved fib by 14 %)
         offs.append(len(code)); gens.append((g, len(code)))
         code += body
     tables = {}
