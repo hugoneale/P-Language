@@ -161,15 +161,6 @@ fn clear_entry() {
   error = ""
 }
 
-fn backspace() {
-  if error != "" { clear_entry() }
-  else {
-    if !fresh {
-      if len(display) <= 1 { display = "0"; fresh = true }
-      else { display = "0"; fresh = true }
-    }
-  }
-}
 
 fn choose(op) {
   if pending != "" && !fresh { calculate() }
@@ -271,7 +262,6 @@ view {
           button.key.utility "x²" on click { unary("x²") }
           button.key.utility "1/x" on click { unary("1/x") }
           button.key.utility "±" on click { unary("±") }
-          button.key.utility "DEL" on click { backspace() }
         }
       }
       text.footer "Arithmetic runs in verified P-Type · Interface rendered by dP"
