@@ -1,0 +1,41 @@
+{
+ "runs": 15,
+ "ms": {
+  "hash": {
+   "C": 289.0,
+   "P-Type": 289.7,
+   "P-Type compact": 290.8,
+   "before": 289.8
+  },
+  "fib": {
+   "C": 51.5,
+   "P-Type": 118.5,
+   "P-Type compact": 165.0,
+   "before": 138.9
+  },
+  "sieve": {
+   "C": 236.6,
+   "P-Type": 264.9,
+   "P-Type compact": 269.7,
+   "before": 267.7
+  },
+  "sha": {
+   "C": 110.3,
+   "P-Type": 199.9,
+   "P-Type compact": 204.3,
+   "before": 200.2
+  },
+  "qsort": {
+   "C": 147.9,
+   "P-Type": 164.8,
+   "P-Type compact": 164.2,
+   "before": 164.1
+  },
+  "matmul": {
+   "C": 46.6,
+   "P-Type": 65.3,
+   "P-Type compact": 70.2,
+   "before": 66.8
+  }
+ }
+}

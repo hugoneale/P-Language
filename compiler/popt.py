@@ -165,10 +165,17 @@ def accumulate(f, fi, body, mod, max_slots=24):
         else:
             out.append(ins)
     out.append(('alu', op, acc, ('r', acc), y))          # y is ready; the self-call becomes the next turn of the loop
-    for j, arg in enumerate(c[3]):
-        out.append(('set', argt[j], arg))
-    for j in range(n):
-        out.append(('set', j, ('r', argt[j])))
+    params = set(range(n))
+    later = lambda j: {a[1] for a in c[3][j + 1:] if a[0] == 'r'}
+    if all(j not in later(j) for j in range(n)):          # no argument reads a parameter assigned before it:
+        for j, arg in enumerate(c[3]):                     # assign the parameters directly, no temporaries
+            if arg != ('r', j):
+                out.append(('set', j, arg))
+    else:
+        for j, arg in enumerate(c[3]):
+            out.append(('set', argt[j], arg))
+        for j in range(n):
+            out.append(('set', j, ('r', argt[j])))
     out += [('cont',), ('end',), ('ret', ('r', acc))]
     return out
 

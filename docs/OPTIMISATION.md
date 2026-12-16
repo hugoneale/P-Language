@@ -21,6 +21,29 @@ stack-overflow check on every call, and defined behaviour for division by zero a
 as the C program. Each column above was measured in one interleaved session, so the before and after
 numbers face the same machine load. Run-to-run noise on this shared machine is about ±5 %.
 
+## Round 3 (P-Type 1.0): measured against the previous release in the same session
+
+`tools/bench_c.py` now builds C, the previous release (0.9, main at `97a134d`) and the current
+compiler, and runs them interleaved, best of 15, with every checksum compared. Result
+(`bench/c_gap.json`, chart `graphics/vs-c.png`): **the geometric-mean gap to C went from 1.44x to
+1.39x on this machine.** hash ties C; quicksort 1.11x; sieve 1.12x; matmul 1.40x; SHA-256 1.81x;
+fib 2.30x (was 2.70x).
+
+| change | result | kept? |
+|---|---|---|
+| Call-aware register split (values not live across a call go to caller-saved registers) | fib 15 % faster; with register sharing it no longer slows quicksort | **on** |
+| Accumulator rewrite assigns parameters directly when it can | removes two moves per turn | **on** |
+| Constant stores go straight to memory (`mov byte [s+j], 1`) | no measurable change, one instruction fewer | **on** |
+| Loop rotation (exit test at the bottom) | no measurable change | off (`rotate`) |
+| Loop tops aligned to 16 or 32 bytes | matmul 5 to 8 % slower from NOPs in inner loops | off (`align`) |
+| Padding so no branch crosses a 32-byte line (Intel's JCC erratum) | removes layout swings but costs about 3 % on tight loops | off (`b32`) |
+
+**Code placement matters on this CPU.** The same fib machine code ran in 118 ms at one address and
+165 ms at another, 16 bytes away. That is Intel's "jump conditional code" erratum: a branch that
+crosses or ends on a 32-byte boundary is not cached. The `b32` option removes the swing by padding,
+but it costs more than it saves on average, so it is off; `p tune` can switch it on per function.
+When you compare two builds, compare several functions, not one.
+
 ## Round 2: four changes, all kept
 
 **1. Accumulator recursion (`popt`, gene `accum`).** A function that ends in

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""p: the P toolchain.
+"""p: the P-Type toolchain.
+  p version                             print the version
   p check FILE [--json]                 preprocess, parse, verify; --json gives machine-readable diagnostics for AI tools
   p run FILE FN [ARG...] [--target T]   T = auto (default) | vm | x86_64. ARG: integer, float like 2.5f, s:TEXT, hex:BYTES, zero:N
   p build FILE -o OUT [--target T]      T = portable (PTH1/PTH2, default) | x86_64 | aarch64 | riscv64 ; add --no-inline --no-learn --keep-all
@@ -263,6 +264,9 @@ def main(argv):
     if not argv or argv[0] in ('-h', '--help', 'help'):
         print(__doc__); return 0
     cmd, rest = argv[0], argv[1:]
+    if cmd in ('version', '--version', '-V'):
+        v = open(os.path.join(os.path.dirname(HERE), 'VERSION')).read().strip()
+        print(f'P-Type {v} (reference toolchain; self-hosted compiler: bin/pc)'); return 0
     flag = lambda n: n in rest
     def opt(n, d=None):
         return rest[rest.index(n) + 1] if n in rest else d

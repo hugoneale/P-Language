@@ -186,7 +186,7 @@ def analyse(mod, f):
     return saves, nochk
 
 
-OPTS = dict(wbase=10, elide=True, pref='auto', wrap=True, split=False, fuse=True)       # backend knobs; the self-tuner searches these per function
+OPTS = dict(wbase=10, elide=True, pref='auto', wrap=True, split=True, fuse=True, rotate=False, align=False, b32=False)       # backend knobs; the self-tuner searches these per function
 
 
 class FnGen:
@@ -211,10 +211,26 @@ class FnGen:
     def bind(self, l):
         self.labels[l] = len(self.c)
 
+    def b32(self, n, start=None):
+        """Intel's JCC erratum (Skylake and later): a branch, or a fused compare-and-branch, that crosses or ends on
+        a 32-byte boundary is not cached and runs much slower. Pad with NOPs so it does not (the body starts on a
+        32-byte boundary, see gen). start: where a fused compare begins, if NOPs must go in front of it."""
+        if not self.opts.get("b32", False) or self.opts.get('aligned_stack'):
+            return
+        at = len(self.c) if start is None else start
+        end = len(self.c) + n
+        if at // 32 != (end - 1) // 32 or end % 32 == 0:
+            pad = nops(-at % 32)
+            self.c[at:at] = pad
+            self.b32_used = True
+
     def jmp(self, l):
+        self.b32(5)
         self.c += b'\xE9\0\0\0\0'; self.fix.append((len(self.c) - 4, l))
 
     def jcc(self, cc, l):
+        fused = getattr(self, 'cmp_end', -1) == len(self.c)
+        self.b32(6, self.cmp_at if fused else None)
         self.c += bytes([0x0F, 0x80 | CC[cc]]) + b'\0\0\0\0'; self.fix.append((len(self.c) - 4, l))
 
     def R(self, slot):
@@ -313,15 +329,18 @@ class FnGen:
         self.c += rex(0, 0, 0, r) + bytes([0x58 | (r & 7)])
 
     def cmp(self, a, b):
+        self.cmp_at = len(self.c)
         if a[0] == 'i':
             self.mov_imm(RAX, a[1]); ra = RAX
         else:
             ra = self.R(a[1])
         bb = self.rop(b, R15)
+        self.cmp_at = len(self.c)                       # where the flag-setting instruction starts (fuses with jcc)
         if bb[0] == 'i':
             self.ri(7, ra, bb[1])
         else:
             self.c += rex(1, bb[1], 0, ra) + b'\x39' + modrm(3, bb[1], ra)
+        self.cmp_end = len(self.c)
 
     # -- memory operand: [base + idx*w] (idx reg) or [base + imm]
     def mem(self, opc, reg, base, idx, w, pre=b'', force=False, w64=0):
@@ -538,6 +557,7 @@ class FnGen:
                 flat.append(('r', self.R(o[1])))
         self.par_move([(ARG[j], src) for j, src in enumerate(flat)])
         if k == 'call':
+            self.b32(5)
             self.c += b'\xE8\0\0\0\0'
             self.callfix.append((len(self.c) - 4, ti))
         else:
@@ -922,13 +942,21 @@ class FnGen:
                 _, w, bs, ix, v = ins
                 if i not in self.nochk:
                     self.bounds(bs, ix, w // 8)
-                if v[0] == 'i':
-                    self.mov_imm(RAX, v[1]); V = RAX
+                if v[0] == 'i' and (w < 64 or i32(s64(v[1]))):
+                    # a constant goes straight into memory (mov byte [base+ix], imm): no register, no extra mov
+                    imm = {8: struct.pack('<B', v[1] & 0xFF), 16: struct.pack('<H', v[1] & 0xFFFF),
+                           32: struct.pack('<I', v[1] & 0xFFFFFFFF), 64: struct.pack('<i', s64(v[1]))}[w]
+                    self.mem(b'\xC6' if w == 8 else b'\xC7', 0, self.R(bs), ix, w // 8, pre=b'\x66' if w == 16 else b'',
+                             w64=1 if w == 64 else 0)
+                    self.c += imm
                 else:
-                    V = self.R(v[1])
-                opc = b'\x88' if w == 8 else b'\x89'
-                self.mem(opc, V, self.R(bs), ix, w // 8, pre=b'\x66' if w == 16 else b'', force=(w == 8),
-                         w64=1 if w == 64 else 0)
+                    if v[0] == 'i':
+                        self.mov_imm(RAX, v[1]); V = RAX
+                    else:
+                        V = self.R(v[1])
+                    opc = b'\x88' if w == 8 else b'\x89'
+                    self.mem(opc, V, self.R(bs), ix, w // 8, pre=b'\x66' if w == 16 else b'', force=(w == 8),
+                             w64=1 if w == 64 else 0)
             elif k == 'len':
                 self.mov_rr(self.R(ins[1]), self.R(ins[2] + 1))
             elif k == 'slice':
@@ -972,9 +1000,19 @@ class FnGen:
                 self.scall(ins, i)
             elif k == 'vec':
                 self.vec(ins, i)
+            elif k == 'loop' and self.opts.get('rotate', True) and i + 3 < len(body) and body[i + 1][0] == 'if' \
+                    and body[i + 2][0] == 'break' and body[i + 3][0] == 'end':
+                # loop rotation: the exit test moves to the bottom, so each turn costs one branch back to the top
+                # instead of a jump back plus a test; entry jumps straight to the test (cont goes there too)
+                test, top, end = self.lab(), self.lab(), self.lab()
+                self.jmp(test); self.bind(top)
+                blocks.append(['loop', test, end, body[i + 1], top])
+                fused.update((i + 1, i + 2, i + 3))
             elif k == 'loop':
                 top, end = self.lab(), self.lab()
-                self.bind(top); blocks.append(['loop', top, end])
+                if self.opts.get("align", False) and not self.opts.get('aligned_stack'):
+                    self.c += nops(-len(self.c) % FN_ALIGN)   # loop tops on 32-byte boundaries (the prologue is padded
+                self.bind(top); blocks.append(['loop', top, end])   # to 16 too, so this is the real address)
             elif k == 'if' and self.opts.get('fuse', True) and i + 2 < len(body) and body[i + 1][0] in ('break', 'cont') \
                     and body[i + 2][0] == 'end' and any(b[0] == 'loop' for b in blocks):
                 lp = [b for b in blocks if b[0] == 'loop'][-1]     # a loop exit test: one not-taken branch per turn
@@ -991,7 +1029,15 @@ class FnGen:
                 b[2] = self.lab(); self.jmp(b[2]); self.bind(b[1]); b[1] = None
             elif k == 'end':
                 b = blocks.pop()
-                if b[0] == 'loop':
+                if b[0] == 'loop' and len(b) == 5:
+                    self.bind(b[1])
+                    pre_, t_, _ = self.stage(b[3])
+                    for p_, sl_ in pre_:
+                        self.spill_ld(self.R(p_), sl_)
+                    self.cmp(t_[2], t_[3])
+                    self.jcc(INV[t_[1]], b[4])
+                    self.bind(b[2])
+                elif b[0] == 'loop':
                     self.jmp(b[1]); self.bind(b[2])
                 else:
                     if b[1] is not None:
@@ -1050,6 +1096,8 @@ class FnGen:
             if self.limit_at is not None:
                 self.limit_at += len(fast)
             pro = bytearray(fast) + pro
+        if (self.opts.get("align", False) and any(b[0] == 'loop' for b in body) or getattr(self, 'b32_used', False)) and not self.opts.get('aligned_stack'):
+            pro += nops(-len(pro) % FN_ALIGN)           # keeps body offsets congruent to real addresses
         # prologue length changes absolute call fixup offsets
         self.callfix = [(at + len(pro), t) for at, t in self.callfix]
         self.regfix = [(at + len(pro), t) for at, t in self.regfix]
@@ -1059,6 +1107,19 @@ class FnGen:
 
 
 FN_ALIGN = 16
+import os as _os, json as _json
+if _os.environ.get('PTYPE_X86'):                                 # experiments: PTYPE_X86='{"b32": false, "fn_align": 16}'
+    _x = _json.loads(_os.environ['PTYPE_X86']); FN_ALIGN = _x.pop('fn_align', FN_ALIGN); OPTS.update(_x)
+NOPS = {1: b'\x90', 2: b'\x66\x90', 3: b'\x0f\x1f\x00', 4: b'\x0f\x1f\x40\x00', 5: b'\x0f\x1f\x44\x00\x00',
+        6: b'\x66\x0f\x1f\x44\x00\x00', 7: b'\x0f\x1f\x80\x00\x00\x00\x00', 8: b'\x0f\x1f\x84\x00\x00\x00\x00\x00',
+        9: b'\x66\x0f\x1f\x84\x00\x00\x00\x00\x00'}
+
+
+def nops(n):
+    out = b''
+    while n > 0:
+        k = min(n, 9); out += NOPS[k]; n -= k
+    return out
 
 
 def compile_module(mod, info, host_addr=None, stack_limit=0, fn_opts=None, aligned_stack=False):
