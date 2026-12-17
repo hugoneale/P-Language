@@ -148,17 +148,18 @@ const VBARE 19
 const VCBASE 20
 const VDBASE 21
 const VUSER 22
-static SRC 2097152
-static OUT 4194304
+; capacities: 8 MiB of source, 8 MiB of code, 8000 functions, 16000 constants, 2000 statics, 64000 call sites
+static SRC 8388608
+static OUT 8388608
 static V 256
 static TOK 256
-static FNT 294912
-static CON 98304
-static STA 12288
+static FNT 786432
+static CON 262144
+static STA 65536
 static LOC 32768
 static BLK 12288
-static BRK 65536
-static CFX 262144
+static BRK 262144
+static CFX 1048576
 static CAP 1024
 static NUMB 64
 static MKIND 512
@@ -908,7 +909,7 @@ endfn
 fn addbrk blk:i64 at:i64 !os
   l = static BRK
   k = call vget VNBRK
-  if uge k 4000
+  if uge k 16000
     call die 13
   end
   b = mul k 2
@@ -940,7 +941,7 @@ endfn
 fn addcfx at:i64 fi:i64 !os
   l = static CFX
   k = call vget VNCFX
-  if uge k 16000
+  if uge k 64000
     call die 14
   end
   b = mul k 2
@@ -1020,7 +1021,7 @@ fn sig1 !os
     call die 20
   end
   k = call vget VNFN
-  if uge k 3000
+  if uge k 8000
     call die 21
   end
   a = call tstart 1
@@ -1109,7 +1110,7 @@ fn const1 !os
     call die 27
   end
   k = call vget VNCON
-  if uge k 4000
+  if uge k 16000
     call die 28
   end
   x = call cval 2
@@ -1136,7 +1137,7 @@ fn static1 mm:i64 !os
     call die 29
   end
   k = call vget VNSTA
-  if uge k 500
+  if uge k 2000
     call die 30
   end
   x = call cval 2
@@ -2539,7 +2540,7 @@ fn readall !os
   s = static SRC
   p = 0
   loop
-    room = sub 2097152 p
+    room = sub 8388608 p
     if eq room 0
       call die 80
     end
@@ -2570,7 +2571,7 @@ fn mmio1 !os
     call die 29
   end
   k = call vget VNSTA
-  if uge k 500
+  if uge k 2000
     call die 30
   end
   ba = call cval 2
@@ -2627,8 +2628,9 @@ fn target1 !os
   end
   call vset VBARE 1
   call vset VCBASE 0x100000
-  call vset VDBASE 0x200000
-  call vset VDATA 0x248000
+  ; bare image layout: code from 1 MiB (up to 5 MiB of it), then the boot tables, a 256 KiB stack and the statics from 6 MiB
+  call vset VDBASE 0x600000
+  call vset VDATA 0x648000
 endfn
 
 fn pass1 !os
@@ -2928,7 +2930,7 @@ endfn
 ; multiboot (a.out kludge) header: the loader copies the file to CBASE, zeroes up to the end of the statics, jumps to CBASE+32
 fn mbhdr !os
   n = call vget VCODE
-  if ugt n 0xff000
+  if ugt n 0x4ff000
     call die 94
   end
   cb = call vget VCBASE

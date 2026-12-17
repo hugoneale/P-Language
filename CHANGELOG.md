@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Bare-metal images up to 5 MiB, and bigger compiler tables.** The x86-64 `target bare` layout moved the boot tables, the 256 KiB stack
+  and the statics from 2 MiB to 6 MiB (`0x600000`, first static at `0x648000`), so code may now fill `0x100000`-`0x5fffff`
+  (error 94 was at 1 MiB). The self-hosted compiler's own tables grew: 8 MiB of source and of output, 8000 functions (was 3000),
+  16000 constants (4000), 2000 statics (500; the table was really 384 and overflowed silently into the next one), 64000 call sites (16000).
+  Kernels must map the whole code area read-only and executable (NeOS `kernel/vm.p` does); seed rebuilt, fixpoint holds.
+
 - **P-Type 1.2 (self-hosted `pc`): atomics and a user-mode target**, for NeOS SMP and ring-3 programs.
   - Atomics: `x = aload B I`, `astore B I V`, `x = aadd B I V`, `x = axchg B I V`, `x = acas B I EXPECT NEW`
     (8-byte words, sequentially consistent, bounds-checked, trap on a misaligned address), as in the reference language.
