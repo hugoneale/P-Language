@@ -25,6 +25,11 @@ scheduler, capabilities and IPC could all be written in P-Type (NeOS 0.2). Detai
 - `bootstrap/pc-x86_64` rebuilt; it is still a fixpoint and the Python reference running `pc.p` still reproduces it
   byte for byte. New suite `tests/test_kernel_hw.py` (boots `examples/bare/interrupts.p` in QEMU, checks the
   machine code patterns and ten rejections). 16 suites in `tests/run_all.sh`.
+## Unreleased
+
+- **oP, Motion P-Type** (the thirteenth sister). Easing curves, springs and choreographies (`anim`, `track`, `play`) that compile to
+  integer-only core P on `lib/op.p`. Retargeting a moving value is smooth and springs keep their velocity. `p op FILE` expands the
+  sugar for the self-hosted compiler. See [docs/MOTION.md](docs/MOTION.md).
 
 ## 1.0.0 (2026-12-16)
 

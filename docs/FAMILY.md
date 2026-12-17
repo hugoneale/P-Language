@@ -1,8 +1,8 @@
 # The P-Type family
 
-<p align="center"><img src="img/family.png" alt="The twelve sister languages of P-Type, each with its own spectral colour" width="100%"></p>
+<p align="center"><img src="img/family.png" alt="The thirteen sister languages of P-Type, each with its own spectral colour" width="100%"></p>
 
-P-Type is one language with twelve sisters. Each sister is a front end for one kind of work, and
+P-Type is one language with thirteen sisters. Each sister is a front end for one kind of work, and
 all of them compile to the same verified P-Type binary. That means a test written in tP, a driver
 written in sP and an AI model written in aP all link together, run under the same verifier and
 the same capability rules, and need no glue code between them.
@@ -30,13 +30,14 @@ status on this page.
 | <img src="../brand/family/swatch-gP.png" width="14" alt=""> indigo | `#6F6BFF` | gP General |
 | <img src="../brand/family/swatch-aP.png" width="14" alt=""> violet | `#A86BFF` | aP AI |
 | <img src="../brand/family/swatch-dP.png" width="14" alt=""> magenta | `#E86BFF` | dP Design |
+| <img src="../brand/family/swatch-oP.png" width="14" alt=""> rose | `#FF6BB5` | oP Motion |
 
 P-Type Core itself is ice white (`#EEF2FF`), the colour of the glass.
 
 ## Two kinds of sister
 
 - **Language sisters** add syntax. The preprocessor turns it into plain P-Type before the
-  verifier sees it, so they cannot weaken any safety rule. These are tP, sP, qP, xP and dP.
+  verifier sees it, so they cannot weaken any safety rule. These are tP, sP, qP, xP, dP and oP.
 - **Library sisters** are P-Type libraries with a fixed interface: mP, nP, aP, cP, wP, uP and
   gP. Every one is written in core P-Type and builds with the self-hosted compiler, so each runs
   in a kernel as easily as in an app.
@@ -179,6 +180,13 @@ The life of a NeOS app as a checked state machine: NEW, READY, RUNNING, PAUSED, 
 up as a crash in testing instead of a half-started app in front of the user. It also counts
 launches.
 
+**uW, the widget logic of uP** ([`lib/uw.p`](../lib/uw.p)): everything an app window needs that is not
+pixels. Apps register hit regions while they draw (`uw_hit_add`) and a click asks which one is on top
+(`uw_hit_at`); a bounds-checked line editor (`uw_edit`); list selection and scroll (`uw_list_key`,
+`uw_scroll_to`); decimal and fixed-point number text (`uw_utoa`, `uw_itoa`, `uw_qtoa`, `uw_atoi`); and
+byte-string helpers (`uw_eq`, `uw_copy`, `uw_find`). NeOS builds its apps on it
+([`docs/APPS.md`](https://github.com/hugoneale/NeOS/blob/main/docs/APPS.md) there).
+
 ## <img src="../brand/family/gP-128.png" height="44" alt="gP"> General P-Type
 
 General-purpose apps on the standard library in [`std/`](../std): strings, vectors, hash maps,
@@ -208,3 +216,21 @@ page. Where the repository differs, it is on purpose:
 - **Compatibility levels.** PLS-Core maps to what the verifier enforces now (types, bounds,
   capabilities, defined behaviour). PLS-Extended maps to `!hw`, `!thread` and `!os`.
   PLS-Specialist (tensor shapes, register maps) is enforced by aP and sP as described above.
+
+## <img src="../brand/family/oP-128.png" height="44" alt="oP"> Motion P-Type
+
+Fluid animation: easing curves, springs and choreographies, all integer maths so they run in a kernel.
+
+```text
+use motion
+spring snappy stiffness 220 damping 26
+anim open_window y0
+  track win_y from y0 to 0 spring snappy
+  track win_a from 0 to 255 ease out_cubic 220
+endanim
+play open_window now 80
+```
+
+A track with no `from` starts from where the value is now, and a spring keeps its velocity when it is retargeted, so a
+change of mind turns round smoothly. Time is passed in (`tick now`), so animations are deterministic and testable. Full
+reference: [`MOTION.md`](MOTION.md). Example: [`examples/family/op.p`](../examples/family/op.p).
