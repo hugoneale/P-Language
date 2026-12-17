@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- **aP-LM and aP-RX**: integer-only model runtimes in P-Type. `lib/lm.p` runs a Qwen2-architecture language model (BPE tokenizer, 4-bit weights, KV cache)
+  under the self-hosted `pc`; `lib/rx.p` runs the NeOS Reflex Engine's JEPA-style model. Tools in `tools/aplm/`, tests in `tests/test_aplm.py`,
+  documented in [docs/AP-LM.md](docs/AP-LM.md).
+- **oP, Motion P-Type** (the thirteenth sister). Easing curves, springs and choreographies (`anim`, `track`, `play`) that compile to
+  integer-only core P on `lib/op.p`. Retargeting a moving value is smooth and springs keep their velocity. `p op FILE` expands the
+  sugar for the self-hosted compiler. See [docs/MOTION.md](docs/MOTION.md).
 ## 1.1.0 (2026-12-16)
 
 The kernel release: what the self-hosted compiler `pc` needed so that NeOS's kernel, interrupts, memory manager,
@@ -25,11 +33,6 @@ scheduler, capabilities and IPC could all be written in P-Type (NeOS 0.2). Detai
 - `bootstrap/pc-x86_64` rebuilt; it is still a fixpoint and the Python reference running `pc.p` still reproduces it
   byte for byte. New suite `tests/test_kernel_hw.py` (boots `examples/bare/interrupts.p` in QEMU, checks the
   machine code patterns and ten rejections). 16 suites in `tests/run_all.sh`.
-## Unreleased
-
-- **oP, Motion P-Type** (the thirteenth sister). Easing curves, springs and choreographies (`anim`, `track`, `play`) that compile to
-  integer-only core P on `lib/op.p`. Retargeting a moving value is smooth and springs keep their velocity. `p op FILE` expands the
-  sugar for the self-hosted compiler. See [docs/MOTION.md](docs/MOTION.md).
 
 ## 1.0.0 (2026-12-16)
 
@@ -61,3 +64,6 @@ arithmetic). 15 suites in `tests/run_all.sh`.
 
 The P-Type family: tP, sP, qP, xP syntax; mP, nP, aP, cP, wP, uP libraries; spectral marks;
 accumulator recursion, fused loop exits, register sharing.
+
+## Unreleased
+- `lib/fx.p`: the FXA and FXB scratch buffers grow from 4 MiB to 9 MiB so a panel can cover a full 1920x1080 frame (needed by the NeOS shell, which blurs maximised windows). Golden frame unchanged.
