@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **P-Type 1.2 (self-hosted `pc`): atomics and a user-mode target**, for NeOS SMP and ring-3 programs.
+  - Atomics: `x = aload B I`, `astore B I V`, `x = aadd B I V`, `x = axchg B I V`, `x = acas B I EXPECT NEW`
+    (8-byte words, sequentially consistent, bounds-checked, trap on a misaligned address), as in the reference language.
+    They need no capability. Spinlocks and per-CPU counters in the NeOS kernel are built on them.
+  - `target user` (first line of a program): writes a flat NeOS user image instead of a Linux ELF. 32-byte header
+    (`NUSR`, version, code bytes, data bytes, code base `0x80_0000_0000`, data base `0x80_0010_0000`), entry at the
+    code base + 32. `syscall NR a b c d e f` is `int 0x80` (same registers as Linux), `main` returning `x` is `exit(x)`,
+    the stack check is rip-relative (the image lives above 4 GiB) and the limit is 56 KiB below the entry `rsp`.
+  - `tests/test_kernel_smp.py`; the seed is rebuilt (fixpoint and the Python reference still agree).
+
 - **aP-LM and aP-RX**: integer-only model runtimes in P-Type. `lib/lm.p` runs a Qwen2-architecture language model (BPE tokenizer, 4-bit weights, KV cache)
   under the self-hosted `pc`; `lib/rx.p` runs the NeOS Reflex Engine's JEPA-style model. Tools in `tools/aplm/`, tests in `tests/test_aplm.py`,
   documented in [docs/AP-LM.md](docs/AP-LM.md).

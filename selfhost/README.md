@@ -78,13 +78,23 @@ These are what the NeOS kernel is written with (all need `!hw`; see `examples/ba
 | `x = addr b`, `x = fnaddr f`, `x = dataend` | address of a buf, of a function, end of the statics |
 | `x = mbinfo`, `x = mbmagic` | multiboot info pointer and magic from the boot loader |
 
-Still to come: SMP start-up, a ring-3 `iret` form, and an AArch64 bare-metal target.
+### Atomics and `target user` (P-Type 1.2)
+
+| form | meaning |
+|---|---|
+| `x = aload b i`, `astore b i v` | 8-byte atomic load and store of word `i` of a buf |
+| `x = aadd b i v`, `x = axchg b i v` | fetch-and-add, exchange: the old value comes back |
+| `x = acas b i expect new` | compare-and-swap: the old value comes back, `new` was stored if it equalled `expect` |
+| `target user` | flat NeOS user image (see `docs/NEOS.md`); `syscall` is `int 0x80`, `main`'s result is the exit code |
+
+Still to come: an AArch64 bare-metal target and a fast `syscall`/`sysret` entry form. A ring-3 return needs no form:
+the kernel rewrites the saved interrupt frame (`iframe`, words 17 and 20) and `iretq` does the rest.
 
 ## What it does not do yet (honest list)
 
 - No preprocessor: `use`/`import`, `struct`, `enum`, `table`, macros and the other sugar
   still need the Python front end (`ppre.py`). Programs for `pc` are written in core P-Type.
-- No floats, narrow types, threads, atomics, function pointers, vectors, regions or dP.
+- No floats, narrow types, threads, function pointers, vectors, regions or dP.
 - x86-64 only (Linux programs or bare kernels). The AArch64 and RISC-V backends are still Python.
 - No optimiser. Every local lives in a stack slot, so code is simple and correct but slower
   than the optimising Python backend (fib(35): 0.11 s).
