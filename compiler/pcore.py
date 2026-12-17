@@ -36,6 +36,33 @@ VECS = {'vadd8': (3, 0, 0, 1), 'vadd16': (3, 0, 0, 2), 'vadd32': (3, 0, 0, 4), '
         'vand': (3, 0, 0, 1), 'vor': (3, 0, 0, 1), 'vxor': (3, 0, 0, 1), 'vminu8': (3, 0, 0, 1), 'vmaxu8': (3, 0, 0, 1),
         'vcopy': (2, 0, 0, 1), 'vfill8': (1, 1, 0, 1), 'vsum8': (1, 0, 1, 1), 'veq': (2, 0, 1, 1), 'vfind8': (1, 1, 1, 1)}
 VECOPS = list(VECS)
+# bare-metal AArch64 forms (kind 'hw'): need !hw, only the bare-metal AArch64 target accepts them.
+# (op, result type, operands): 'sysreg' = named register, 'i' = integer operand, 'b' = buf operand, 'fn' = function name
+HWOPS = {'mrs': ('i', ['sysreg']), 'msr': (None, ['sysreg', 'i']), 'phys': ('b', ['i', 'i']), 'addr': ('i', ['b']),
+         'fnaddr': ('i', ['fn']), 'dataend': ('i', []), 'codeend': ('i', []), 'bootarg': ('i', []), 'semihost': ('i', ['i', 'i']),
+         'isb': (None, []), 'dsb': (None, []), 'tlbi': (None, []), 'iciall': (None, []), 'svc': (None, []),
+         'dcflush': (None, ['i']), 'wfe': (None, []), 'sev': (None, [])}
+# system registers: name -> (op0, op1, CRn, CRm, op2)
+SYSREGS = {'sctlr_el1': (3, 0, 1, 0, 0), 'cpacr_el1': (3, 0, 1, 0, 2), 'ttbr0_el1': (3, 0, 2, 0, 0), 'ttbr1_el1': (3, 0, 2, 0, 1),
+           'tcr_el1': (3, 0, 2, 0, 2), 'esr_el1': (3, 0, 5, 2, 0), 'far_el1': (3, 0, 6, 0, 0), 'mair_el1': (3, 0, 10, 2, 0),
+           'vbar_el1': (3, 0, 12, 0, 0), 'elr_el1': (3, 0, 4, 0, 1), 'spsr_el1': (3, 0, 4, 0, 0), 'sp_el0': (3, 0, 4, 1, 0),
+           'currentel': (3, 0, 4, 2, 2), 'daif': (3, 3, 4, 2, 1), 'nzcv': (3, 3, 4, 2, 0), 'midr_el1': (3, 0, 0, 0, 0),
+           'mpidr_el1': (3, 0, 0, 0, 5), 'id_aa64mmfr0_el1': (3, 0, 0, 7, 0), 'id_aa64isar0_el1': (3, 0, 0, 6, 0),
+           'cntfrq_el0': (3, 3, 14, 0, 0), 'cntvct_el0': (3, 3, 14, 0, 2), 'cntpct_el0': (3, 3, 14, 0, 1),
+           'cntv_ctl_el0': (3, 3, 14, 3, 1), 'cntv_tval_el0': (3, 3, 14, 3, 0), 'cntv_cval_el0': (3, 3, 14, 3, 2),
+           'cntp_ctl_el0': (3, 3, 14, 2, 1), 'cntp_tval_el0': (3, 3, 14, 2, 0), 'cntkctl_el1': (3, 0, 14, 1, 0),
+           'tpidr_el1': (3, 0, 13, 0, 4), 'hcr_el2': (3, 4, 1, 1, 0), 'vbar_el2': (3, 4, 12, 0, 0)}
+
+
+def sysreg_code(name):
+    """the 20-bit field of an MRS/MSR instruction for a register name or a raw s<op0>_<op1>_c<n>_c<m>_<op2>"""
+    t = SYSREGS.get(name)
+    if t is None:
+        m = re.fullmatch(r's(\d)_(\d)_c(\d+)_c(\d+)_(\d)', name)
+        if not m: return None
+        t = tuple(int(x) for x in m.groups())
+    o0, o1, cn, cm, o2 = t
+    return ((o0 & 1) << 19) | (o1 << 16) | (cn << 12) | (cm << 8) | (o2 << 5)
 NARROW = {'u8': ('zext', 8), 'u16': ('zext', 16), 'u32': ('zext', 32), 'i8': ('sext', 8), 'i16': ('sext', 16), 'i32': ('sext', 32)}
 
 
@@ -287,6 +314,8 @@ def _parse(src):
                 raise PError(f"line {n}: mmio needs: mmio NAME PHYSICAL_BASE SIZE")
             if mod.region(t[1]) is not None: raise PError(f"line {n}: duplicate region '{t[1]}'")
             mod.regions.append(Region('mmio', t[1], int(t[3], 0), int(t[2], 0)))
+        elif t[0] == 'target':
+            mod.target = t[1] if len(t) > 1 else None
         elif t[0] == 'sig':
             s, _ = parse_sig(t, n, 'import')
             if s.caps: raise PError(f"line {n}: a sig has no capabilities (they come from its member functions)")
@@ -360,7 +389,7 @@ def _parse(src):
             while len(lastf.lines) < len(lastf.body): lastf.lines.append(pn)
         lastf, pn = cur, n
         k = t[0]
-        if k in ('import', 'static', 'mmio', 'sig') and cur is None:
+        if k in ('import', 'static', 'mmio', 'sig', 'target') and cur is None:
             continue
         if k == 'fn':
             fi += 1
@@ -418,6 +447,12 @@ def _parse(src):
         elif k in ('outb', 'outw', 'outl'):
             if len(t) != 3: raise PError(f"line {n}: {k} PORT VALUE")
             b.append(('io', k, None, opnd(t[1], n), opnd(t[2], n)))
+        elif k == 'target':
+            mod.target = t[1] if len(t) > 1 else None
+        elif k in HWOPS and HWOPS[k][0] is None and k != 'x':
+            b.append(_hw(t, 0, None, mod, sym, opnd, bufslot, n, target))
+        elif len(t) >= 3 and t[1] == '=' and t[2] in HWOPS and HWOPS[t[2]][0] is not None:
+            b.append(_hw(t, 2, t[0], mod, sym, opnd, bufslot, n, target))
         elif k in SYSOPS and len(t) == 1 and k != 'rdtsc':
             b.append(('sys', k, None))
         elif k == 'icall':
@@ -501,6 +536,31 @@ def _unwind(sym, scopes, mark_keep):
     del top[1:]
     if not mark_keep:
         scopes.pop()
+
+
+def _hw(t, i, dst, mod, sym, opnd, bufslot, n, target=None):
+    op = t[i]
+    rty, kinds = HWOPS[op]
+    args = t[i + 1:]
+    if len(args) != len(kinds):
+        raise PError(f"line {n}: {op} takes {len(kinds)} operands")
+    ops = []
+    for a, kd in zip(args, kinds):
+        if kd == 'sysreg':
+            c = sysreg_code(a)
+            if c is None: raise PError(f"line {n}: unknown system register '{a}' (a name from SYSREGS or sOP0_OP1_cN_cM_OP2)")
+            ops.append(('i', c))
+        elif kd == 'fn':
+            fx = mod.func(a)
+            if fx is None: raise PError(f"line {n}: unknown fn '{a}'")
+            ops.append(('i', fx))
+        elif kd == 'b':
+            ops.append(('r', bufslot(a, n)))
+        else:
+            ops.append(opnd(a, n))
+    ops += [None] * (2 - len(ops))
+    d = target(dst, rty, n) if dst is not None else None
+    return ('hw', op, d, ops[0], ops[1])
 
 
 def _call(t, i, dst, mod, sym, opnd, bufslot, n, target=None):
@@ -777,6 +837,19 @@ def _verify_fn(mod, f, grant):
             if (d is None) != (op != 'rdtsc'):
                 err(i, "sys result")
             setdst(i, d, 'i')
+        elif k == 'hw':
+            _, op, d, a_, b_ = ins
+            if op not in HWOPS:
+                err(i, "bad hw op")
+            if 'hw' not in f.caps:
+                err(i, f"{op} needs capability !hw")
+            rty, hwk = HWOPS[op]
+            for o, kd in zip((a_, b_), hwk):
+                if kd == 'b': need_b(i, o[1])
+                elif kd == 'i': need_i(i, o)
+            if (d is None) != (rty is None):
+                err(i, "hw result")
+            if d is not None: setdst(i, d, rty)
         elif k == 'scall':
             _, d, args = ins
             if 'os' not in f.caps:
@@ -887,6 +960,8 @@ def body_bytes(f):
         elif k == 'io':
             _, op, d, port, v = ins
             body += bytes([IO0 + IOS.index(op), 0xFF if d is None else d]) + enc_op(port) + (enc_op(v) if v is not None else b'')
+        elif k == 'hw':
+            raise PError("bare-metal AArch64 forms (mrs, msr, phys, ...) have no portable encoding: build with --target aarch64-bare")
         elif k == 'sys':
             body += bytes([SYS0 + SYSOPS.index(ins[1]), 0xFF if ins[2] is None else ins[2]])
         elif k == 'vec':

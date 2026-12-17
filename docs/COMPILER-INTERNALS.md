@@ -38,3 +38,29 @@ Measured result on the benchmark kernels: SHA-256 improved 22-26% (register weig
 
 ## Stress harness
 `tests/stress.py N` runs four sections for N seconds each: A random token soup into the parser (hundreds of thousands of inputs, only `PError` allowed); B byte-level mutation of real binaries (decode/verify must reject cleanly, valid mutants must run in the VM, and agree with native code in a forked child); C optimiser vs original on random programs (VM and native); D verified random mutants run natively and may only die with a clean trap. It found six parser crashes and an unchecked index in the verifier on its first run; both are fixed.
+
+## AArch64 bare-metal target (`--target aarch64-bare`)
+
+`python3 bin/p build kernel.p -o kernel.img --target aarch64-bare` writes a flat image that QEMU's `virt` machine (and
+any loader following the Linux arm64 boot protocol) starts with `-kernel`. `compiler/pa64bare.py` generates the image
+header, a boot stub (EL2 to EL1 if needed, FP/SIMD on, stack, VBAR_EL1, zeroed statics, device-tree address saved), the
+16 exception vectors and a common exception path, then places the code from `pa64.py`, the statics and a 64 KiB stack.
+There is no assembler or linker. A `.map` file lists every function address (a panic's `pc` and `x30` resolve there).
+The self-hosted `pc` is x86-64 only, so this target lives in the Python toolchain; moving it into `pc` is the follow-up.
+
+Hardware forms (kind `hw`, all need `!hw`, accepted only by this target; there is no portable encoding):
+
+| form | meaning |
+|---|---|
+| `x = mrs NAME`, `msr NAME v` | system register by name (`sctlr_el1`, `vbar_el1`, `ttbr0_el1`, `tcr_el1`, `mair_el1`, `esr_el1`, `far_el1`, `elr_el1`, `daif`, `currentel`, `cntfrq_el0`, `cntvct_el0`, `cntv_*`, `mpidr_el1`, ... see `SYSREGS` in `pcore.py`) or raw `sOP0_OP1_cN_cM_OP2` |
+| `w = phys addr len` | bounds-checked buf over any address (page tables, frames, the exception frame) |
+| `x = addr b`, `x = fnaddr f` | address of a buf, absolute address of a function |
+| `x = dataend`, `x = codeend`, `x = bootarg` | end of statics + boot stack, end of code (page aligned), the x0 the loader passed (device tree) |
+| `isb`, `dsb`, `tlbi`, `iciall`, `dcflush a`, `svc`, `wfe`, `sev` | barriers, TLB / I-cache maintenance, supervisor call |
+| `x = semihost op arg` | ARM semihosting call (`hlt #0xf000`); `SYS_EXIT_EXTENDED` gives QEMU an exit status |
+
+`cli`, `sti`, `hlt` map to `daifset/daifclr #2` and `wfi`. `mmio NAME BASE SIZE` regions keep their physical base.
+Exceptions: define `fn exc_handler frame:i64 kind:i64 -> i64 !hw`. `frame` points at 36 saved words (x0-x30, ELR, SPSR,
+ESR, FAR, SP_EL0) on the current stack, `kind` is the vector (4 sync, 5 IRQ at the current EL); the returned frame
+address is the one restored before `eret`, so returning another thread's frame is a context switch. Atomics use LSE
+(ARMv8.1), so run QEMU with `-cpu max`. See `examples/bare/hello_a64.p` and `tests/test_a64_bare.py`.

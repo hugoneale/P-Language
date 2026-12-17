@@ -25,7 +25,7 @@ class Gen:
         self.stack_limit = stack_limit
         self.w = []                       # instruction words
         self.labels, self.fix, self.callfix = {}, [], []
-        self.regfix, self.tabfix, self.rtfix = [], [], []
+        self.regfix, self.tabfix, self.rtfix, self.symfix = [], [], [], []
         self.n = 0
         self.TRAP, self.EPI = self.lab(), self.lab()
 
@@ -228,6 +228,8 @@ class Gen:
                 self.mov(self.R(d), 8)
         elif k == 'io':
             raise PError("port I/O exists only on x86; on AArch64 use an mmio region")
+        elif k == 'hw':
+            self.hw(ins, idx)
         elif k == 'sys':
             _, op, d = ins
             if op == 'rdtsc': self.e(0xD53BE040 | self.R(d))                  # mrs xD, cntvct_el0
@@ -250,6 +252,43 @@ class Gen:
             self.restore_and_result(saved, d)
             if d is None:
                 self.fix.append((len(self.w), self.TRAP, 'z')); self.e(0xB5000000 | T0)   # cbnz x16, trap
+
+    BARRIER = {'isb': 0xD5033FDF, 'dsb': 0xD5033F9F, 'tlbi': 0xD508871F, 'iciall': 0xD508751F, 'svc': 0xD4000001,
+               'wfe': 0xD503205F, 'sev': 0xD503209F}
+
+    def hw(self, ins, idx):
+        """bare-metal forms (the bare target only): system registers, raw address windows, barriers, semihosting"""
+        _, op, d, a, b = ins
+        if op in self.BARRIER:
+            self.e(self.BARRIER[op])
+        elif op == 'mrs':
+            self.e(0xD5300000 | a[1] | self.R(d))
+        elif op == 'msr':
+            rv = self.val(b, T0)
+            self.e(0xD5100000 | a[1] | rv)
+        elif op == 'phys':
+            ra = self.val(a, T0)
+            self.mov(T0, ra)
+            self.load(T1, b)
+            self.mov(self.R(d + 1), T1)
+            self.mov(self.R(d), T0)
+        elif op == 'addr':
+            self.mov(self.R(d), self.R(a[1]))
+        elif op in ('fnaddr', 'dataend', 'codeend', 'bootarg'):
+            at = self.lit64(self.R(d))
+            self.symfix.append((at, ('fn', a[1]) if op == 'fnaddr' else (op, 0)))
+            if op == 'bootarg':
+                self.e(0xF9400000 | (self.R(d) << 5) | self.R(d))             # ldr xD, [xD]
+        elif op == 'dcflush':
+            self.e(0xD50B7E20 | self.val(a, T0))                              # dc civac, xA
+        elif op == 'semihost':
+            saved = self.save_live(idx)
+            self.move_args([('i', a[1]) if a[0] == 'i' else ('r', self.R(a[1])),
+                            ('i', b[1]) if b[0] == 'i' else ('r', self.R(b[1]))])
+            self.e(0xD45E0000)                                                # hlt #0xf000
+            self.restore_and_result(saved, d)
+        else:
+            raise PError(f"unknown bare-metal op {op}")
 
     def alu(self, op, d, a, b):
         D = self.R(d)
@@ -431,7 +470,7 @@ class Gen:
                 self.call(ins, i)
             elif k == 'callh':
                 raise PError("host calls are not supported by the AArch64 backend yet")
-            elif k in ('region', 'icall', 'atom', 'io', 'sys', 'scall', 'vec'):
+            elif k in ('region', 'icall', 'atom', 'io', 'sys', 'scall', 'vec', 'hw'):
                 self.p7(ins, i)
             elif k == 'loop':
                 top, end = self.lab(), self.lab(); self.bind(top); blocks.append(['loop', top, end])
@@ -486,6 +525,7 @@ class Gen:
             pro[here] |= ((tgt - here) & 0x7FFFF) << 5
         self.callfix = [(at + len(pro), t) for at, t in self.callfix]
         self.regfix = [(at + len(pro), t) for at, t in self.regfix]
+        self.symfix = [(at + len(pro), t) for at, t in self.symfix]
         self.tabfix = [(at + len(pro), t) for at, t in self.tabfix]
         self.rtfix = [(at + len(pro), t) for at, t in self.rtfix]
         return pro + self.w
@@ -518,5 +558,6 @@ def compile_module(mod, info, stack_limit=0):
         for at, op in g.rtfix:
             words[base + at] = 0x94000000 | ((rt_base + rt_offs[op] // 4 - (base + at)) & 0x3FFFFFF)
     compile_module.patches = [4 * (base + g.limit_at) for g, base in gens if g.limit_at is not None]
+    compile_module.symbols = [(4 * (base + at), key) for g, base in gens for at, key in g.symfix]
     compile_module.regions = [(4 * (base + at), ri) for g, base in gens for at, ri in g.regfix]
     return struct.pack(f'<{len(words)}I', *words), {f.name: 4 * o for f, o in zip(mod.funcs, offs)}

@@ -45,6 +45,7 @@ One verified program, several back ends:
 | `x86_64` | native; allocator, bounds-check elision, inlining; tested on real hardware |
 | `aarch64` | native; 25 registers so no spilling; tested under QEMU user-mode, bit-identical to the VM on integer and float programs; no host calls yet |
 | `portable` | the PTH1 binary: compact, verified again at load, compiled by whichever back end matches the machine that loads it |
+| aarch64-bare | kernel images for QEMU virt: boot stub, vectors, system-register and device-tree forms, see COMPILER-INTERNALS.md |
 | riscv64, x86-32, arm32, wasm | **not implemented** (the IR is small, a back end is roughly 350 lines; this is the first roadmap item for NeOS hardware coverage) |
 
 `p run --target auto` picks native code on an x86-64 Linux host and the VM elsewhere.
