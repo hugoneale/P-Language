@@ -82,6 +82,33 @@ const K_HW 0x7768
 const K_TARGET 0x746567726174
 const K_BARE 0x65726162
 const K_IMPORT 0x74726f706d69
+; kernel hardware forms (P-Type 1.1)
+const K_ISR 0x727369
+const K_ESR 0x727365
+const K_CR0 0x307263
+const K_CR2 0x327263
+const K_CR3 0x337263
+const K_CR4 0x347263
+const K_SETCR0 0x307263746573
+const K_SETCR3 0x337263746573
+const K_SETCR4 0x347263746573
+const K_RDMSR 0x72736d6472
+const K_WRMSR 0x72736d7277
+const K_CPUID 0x6469757063
+const K_FNADDR 0x726464616e66
+const K_ADDR 0x72646461
+const K_PHYS 0x73796870
+const K_IFRAME 0x656d61726669
+const K_LIDT 0x7464696c
+const K_LGDT 0x7464676c
+const K_LTR 0x72746c
+const K_INVLPG 0x67706c766e69
+const K_INT3 0x33746e69
+const K_INT 0x746e69
+const K_RFLAGS 0x7367616c6672
+const K_MBINFO 0x6f666e69626d
+const K_MBMAGIC 0x636967616d626d
+const K_DATAEND 0x646e6561746164
 ; ---------------------------------------------------------------- layout
 const CODEVA 0x400000
 const DATAVA 0x10000000
@@ -113,7 +140,7 @@ static SRC 2097152
 static OUT 4194304
 static V 256
 static TOK 256
-static FNT 131072
+static FNT 294912
 static CON 98304
 static STA 12288
 static LOC 32768
@@ -941,6 +968,39 @@ fn sysreg j:i64 -> i64
 endfn
 
 ; ---------------------------------------------------------------- pass 1: signatures, constants, statics
+; `isr` / `esr` in a signature mark an interrupt function (field 8 of the function table): 1 if token i was one
+fn sigqual k:i64 i:i64 -> i64
+  v = call tv i
+  q = 0
+  if eq v K_ISR
+    q = 1
+  end
+  if eq v K_ESR
+    q = 2
+  end
+  if ne q 0
+    call fset k 8 q
+  end
+  r = 0
+  if ne q 0
+    r = 1
+  end
+  ret r
+endfn
+
+; an interrupt function takes no arguments and returns nothing
+fn sigqualchk k:i64 np:i64 rt:i64 !os
+  q = call fget k 8
+  if ne q 0
+    if ne np 0
+      call die 95
+    end
+    if ne rt 0
+      call die 95
+    end
+  end
+endfn
+
 fn sig1 !os
   s = static SRC
   nt = call vget VNTOK
@@ -948,7 +1008,7 @@ fn sig1 !os
     call die 20
   end
   k = call vget VNFN
-  if uge k 1000
+  if uge k 3000
     call die 21
   end
   a = call tstart 1
@@ -970,6 +1030,11 @@ fn sig1 !os
     ta = call tstart i
     tn = call tlen i
     c0 = ld8 s ta
+    ex = call sigqual k i
+    if ne ex 0
+      i = add i 1
+      cont
+    end
     if eq c0 33
       a1 = add ta 1
       n1 = sub tn 1
@@ -1016,6 +1081,7 @@ fn sig1 !os
   if ugt sl 6
     call die 26
   end
+  call sigqualchk k np rt
   call fset k 3 np
   call fset k 4 pt
   call fset k 5 rt
@@ -1105,6 +1171,25 @@ fn beginfn !os
   call vset VNBLK 0
   call vset VLAST 0
   call vset VINFN 1
+  fk = call fget fi 8
+  if ne fk 0
+    if eq fk 1
+      call e1 106
+      call e1 0
+    end
+    call e1 80
+    call e1 81
+    call e1 82
+    call e1 83
+    call e1 85
+    call e1 86
+    call e1 87
+    for j 0 8
+      call e1 65
+      x = add 80 j
+      call e1 x
+    end
+  end
   call e1 85
   call e3 72 137 229
   call e3 72 129 236
@@ -1148,6 +1233,33 @@ fn beginfn !os
   end
 endfn
 
+; function epilogue: leave; ret, or for an interrupt function restore every register and iretq
+fn emitret
+  fi = call vget VCURFN
+  fk = call fget fi 8
+  call e1 201
+  if eq fk 0
+    call e1 195
+  else
+    for j 0 8
+      call e1 65
+      x = sub 95 j
+      call e1 x
+    end
+    call e1 95
+    call e1 94
+    call e1 93
+    call e1 91
+    call e1 90
+    call e1 89
+    call e1 88
+    call e1 72
+    call e3 131 196 8
+    call e1 72
+    call e1 207
+  end
+endfn
+
 fn endfn_ !os
   inf = call vget VINFN
   if eq inf 0
@@ -1165,8 +1277,7 @@ fn endfn_ !os
       call die 35
     end
   end
-  call e1 201
-  call e1 195
+  call emitret
   ns = call vget VNSLOT
   sz = mul ns 8
   sz = add sz 15
@@ -1227,6 +1338,10 @@ fn docall i:i64 -> i64 !os
   fi = call findfn a n
   if lt fi 0
     call die 41
+  end
+  fk = call fget fi 8
+  if ne fk 0
+    call die 96
   end
   np = call fget fi 3
   i1 = add i 1
@@ -1357,6 +1472,287 @@ fn dosys i:i64 !os
 endfn
 
 ; bounds check for an element access: rcx = index (from token ii), rax = ptr of buf slot sl; width shift k
+; x = OP ...  kernel hardware value forms (all need !hw); 1 if v was one of them
+fn hwval v:i64 nt:i64 -> i64 !os
+  r = 0
+  crn = -1
+  if eq v K_CR0
+    crn = 0xc0
+  end
+  if eq v K_CR2
+    crn = 0xd0
+  end
+  if eq v K_CR3
+    crn = 0xd8
+  end
+  if eq v K_CR4
+    crn = 0xe0
+  end
+  if ne crn -1
+    if ne nt 3
+      call die 98
+    end
+    call needcap K_HW
+    call e3 15 32 crn
+    d = call target 0 0
+    call stslot 0 d
+    r = 1
+  end
+  if eq v K_RDMSR
+    if ne nt 4
+      call die 98
+    end
+    call needcap K_HW
+    call opnd 3 1
+    call e1 15
+    call e1 50
+    call e1 72
+    call e3 193 226 32
+    call e3 72 9 208
+    d = call target 0 0
+    call stslot 0 d
+    r = 1
+  end
+  if eq v K_CPUID
+    if ne nt 5
+      call die 98
+    end
+    call needcap K_HW
+    call opnd 3 0
+    call e1 49
+    call e1 201
+    call e1 15
+    call e1 162
+    call e1 82
+    call e1 81
+    call e1 83
+    call e1 80
+    call opnd 4 1
+    call e3 131 225 3
+    call e1 72
+    call e3 139 4 204
+    call e1 72
+    call e3 131 196 32
+    d = call target 0 0
+    call stslot 0 d
+    r = 1
+  end
+  if eq v K_FNADDR
+    if ne nt 4
+      call die 98
+    end
+    call needcap K_HW
+    a = call tstart 3
+    n = call tlen 3
+    fi = call findfn a n
+    if lt fi 0
+      call die 41
+    end
+    call e3 72 141 5
+    h = call here
+    call addcfx h fi
+    call e4 0
+    d = call target 0 0
+    call stslot 0 d
+    r = 1
+  end
+  if eq v K_ADDR
+    if ne nt 4
+      call die 98
+    end
+    call needcap K_HW
+    sl = call bufslot 3
+    call ldslot 0 sl
+    d = call target 0 0
+    call stslot 0 d
+    r = 1
+  end
+  if eq v K_PHYS
+    if ne nt 5
+      call die 98
+    end
+    call needcap K_HW
+    call opnd 3 0
+    call opnd 4 1
+    d = call target 0 1
+    call stslot 0 d
+    d = add d 1
+    call stslot 1 d
+    r = 1
+  end
+  if eq v K_IFRAME
+    if ne nt 3
+      call die 98
+    end
+    call needcap K_HW
+    cf = call vget VCURFN
+    fk = call fget cf 8
+    if eq fk 0
+      call die 97
+    end
+    call e1 72
+    call e3 141 69 8
+    d = call target 0 0
+    call stslot 0 d
+    r = 1
+  end
+  if eq v K_RFLAGS
+    if ne nt 3
+      call die 98
+    end
+    call needcap K_HW
+    call e1 156
+    call e1 88
+    d = call target 0 0
+    call stslot 0 d
+    r = 1
+  end
+  if eq v K_MBINFO
+    call mbread v nt 8
+    r = 1
+  end
+  if eq v K_MBMAGIC
+    call mbread v nt 16
+    r = 1
+  end
+  if eq v K_DATAEND
+    if ne nt 3
+      call die 98
+    end
+    call needcap K_HW
+    x = call vget VDATA
+    call ldimm 0 x
+    d = call target 0 0
+    call stslot 0 d
+    r = 1
+  end
+  ret r
+endfn
+
+; x = mbinfo | mbmagic: what the multiboot loader passed in ebx and eax (saved by the boot code)
+fn mbread v:i64 nt:i64 off:i64 !os
+  if ne nt 3
+    call die 98
+  end
+  call needcap K_HW
+  bare = call vget VBARE
+  if eq bare 0
+    call die 98
+  end
+  d = call vget VDBASE
+  x = add d off
+  call e1 72
+  call e3 139 4 37
+  call e4 x
+  d2 = call target 0 0
+  call stslot 0 d2
+endfn
+
+; statements: control registers, MSRs, descriptor tables, software interrupts (all need !hw); 1 if v was one
+fn hwstmt v:i64 nt:i64 -> i64 !os
+  r = 0
+  crn = -1
+  if eq v K_SETCR0
+    crn = 0xc0
+  end
+  if eq v K_SETCR3
+    crn = 0xd8
+  end
+  if eq v K_SETCR4
+    crn = 0xe0
+  end
+  if ne crn -1
+    if ne nt 2
+      call die 98
+    end
+    call needcap K_HW
+    call opnd 1 0
+    call e3 15 34 crn
+    r = 1
+  end
+  if eq v K_WRMSR
+    if ne nt 3
+      call die 98
+    end
+    call needcap K_HW
+    call opnd 1 1
+    call opnd 2 0
+    call e3 72 137 194
+    call e3 72 193 234
+    call e1 32
+    call e1 15
+    call e1 48
+    r = 1
+  end
+  ld = 0
+  if eq v K_LIDT
+    ld = 28
+  end
+  if eq v K_LGDT
+    ld = 20
+  end
+  if ne ld 0
+    if ne nt 2
+      call die 98
+    end
+    call needcap K_HW
+    sl = call bufslot 1
+    call ldslot 0 sl
+    l1 = add sl 1
+    call ldslot 1 l1
+    call e3 72 255 201
+    call e1 72
+    call e3 131 236 16
+    call e1 72
+    call e3 137 68 36
+    call e1 2
+    call e1 102
+    call e3 137 12 36
+    call e1 15
+    call e3 1 ld 36
+    call e1 72
+    call e3 131 196 16
+    r = 1
+  end
+  if eq v K_LTR
+    if ne nt 2
+      call die 98
+    end
+    call needcap K_HW
+    call opnd 1 0
+    call e3 15 0 216
+    r = 1
+  end
+  if eq v K_INVLPG
+    if ne nt 2
+      call die 98
+    end
+    call needcap K_HW
+    call opnd 1 0
+    call e3 15 1 56
+    r = 1
+  end
+  if eq v K_INT3
+    if ne nt 1
+      call die 98
+    end
+    call needcap K_HW
+    call e1 204
+    r = 1
+  end
+  if eq v K_INT
+    if ne nt 2
+      call die 98
+    end
+    call needcap K_HW
+    x = call cval 1
+    call e1 205
+    call e1 x
+    r = 1
+  end
+  ret r
+endfn
+
 fn bounds sl:i64 ii:i64 k:i64 !os
   call opnd ii 1
   l1 = add sl 1
@@ -1648,6 +2044,9 @@ fn assign !os
     done = 1
   end
   if eq done 0
+    done = call hwval v nt
+  end
+  if eq done 0
     k = call wshift v
     isld = 0
     if eq v K_LD8
@@ -1815,8 +2214,7 @@ fn stmt !os
           call die 62
         end
       end
-      call e1 201
-      call e1 195
+      call emitret
       last = 1
       h = 1
     end
@@ -1989,6 +2387,9 @@ fn stmt !os
     if eq nt 1
       h = call sysop v
     end
+  end
+  if eq h 0
+    h = call hwstmt v nt
   end
   if eq h 0
     if eq v K_ST8
@@ -2186,6 +2587,13 @@ fn startbare
   d = call vget VDBASE
   cb = call vget VCBASE
   call e1 250
+  call e1 137
+  call e1 29
+  x = add d 8
+  call e4 x
+  call e1 163
+  x = add d 16
+  call e4 x
   call e1 188
   x = add d 0x48000
   call e4 x
