@@ -109,10 +109,21 @@ const K_RFLAGS 0x7367616c6672
 const K_MBINFO 0x6f666e69626d
 const K_MBMAGIC 0x636967616d626d
 const K_DATAEND 0x646e6561746164
+; atomics (P-Type 1.2) and the user-mode target
+const K_ALOAD 0x64616f6c61
+const K_ASTORE 0x65726f747361
+const K_AADD 0x64646161
+const K_AXCHG 0x6768637861
+const K_ACAS 0x73616361
+const K_USER 0x72657375
 ; ---------------------------------------------------------------- layout
 const CODEVA 0x400000
 const DATAVA 0x10000000
 const HDR 176
+; target user: a flat image loaded at UBASE, statics 1 MiB above it, 56 KiB of the 64 KiB user stack usable
+const UBASE 0x8000000000
+const UDATA 0x8000100000
+const USTK 0xe000
 ; scalar cells in V
 const VSRCLEN 0
 const VPOS 1
@@ -136,6 +147,7 @@ const VNCAP 18
 const VBARE 19
 const VCBASE 20
 const VDBASE 21
+const VUSER 22
 static SRC 2097152
 static OUT 4194304
 static V 256
@@ -1197,10 +1209,8 @@ fn beginfn !os
   call vset VFRAME fp
   call e4 0
   ; stack check: cmp rsp, [DATAVA] ; jae ok ; ud2
-  call e1 72
-  call e3 59 36 37
   db = call vget VDBASE
-  call e4 db
+  call abs32op 72 59 36 37 5 db
   call skipud 131
   s = static SRC
   nt = call vget VNTOK
@@ -1230,6 +1240,29 @@ fn beginfn !os
         rg = add rg 1
       end
     end
+  end
+endfn
+
+; REX opcode of a memory operand at address a: `abs32` (modrm 4, sib 37, disp32) normally; for target user, which
+; lives above 4 GiB, rip-relative (modrm rm, disp32 from the end of the instruction).
+fn abs32op rex:i64 op:i64 modrm:i64 sib:i64 rm:i64 a:i64
+  u = call vget VUSER
+  call e1 rex
+  call e1 op
+  if eq u 0
+    call e1 modrm
+    call e1 sib
+    call e4 a
+  else
+    m = and modrm 56
+    m = or m rm
+    call e1 m
+    h = call here
+    cb = call vget VCBASE
+    n = add cb h
+    n = add n 4
+    d = sub a n
+    call e4 d
   end
 endfn
 
@@ -1467,8 +1500,15 @@ fn dosys i:i64 !os
   call opnd i 0
   i1 = add i 1
   call loadargs i1 nt 1 0
-  call e1 15
-  call e1 5
+  u = call vget VUSER
+  if eq u 0
+    call e1 15
+    call e1 5
+  else
+    ; NeOS user programs enter the kernel with int 0x80 (same registers as the Linux syscall form)
+    call e1 205
+    call e1 128
+  end
 endfn
 
 ; bounds check for an element access: rcx = index (from token ii), rax = ptr of buf slot sl; width shift k
@@ -1626,7 +1666,83 @@ fn hwval v:i64 nt:i64 -> i64 !os
     call stslot 0 d
     r = 1
   end
+  if eq v K_ALOAD
+    call atomic v nt 3
+    r = 1
+  end
+  if eq v K_AADD
+    call atomic v nt 3
+    r = 1
+  end
+  if eq v K_AXCHG
+    call atomic v nt 3
+    r = 1
+  end
+  if eq v K_ACAS
+    call atomic v nt 3
+    r = 1
+  end
   ret r
+endfn
+
+; atomics on 8-byte words of a buf (no capability needed, like the reference language): bounds-checked, trap unless
+; the address is 8-byte aligned.  x = aload B I | x = aadd B I V | x = axchg B I V | x = acas B I EXPECT NEW
+; and the statement astore B I V.  b is the token of B (3 for the value forms, 1 for astore).
+fn atomic v:i64 nt:i64 b:i64 !os
+  want = 5
+  if eq v K_AADD
+    want = 6
+  end
+  if eq v K_AXCHG
+    want = 6
+  end
+  if eq v K_ACAS
+    want = 7
+  end
+  if eq v K_ASTORE
+    want = 4
+  end
+  if ne nt want
+    call die 98
+  end
+  sl = call bufslot b
+  i = add b 1
+  call bounds sl i 3
+  ; lea rdx, [rax+rcx*8] ; test dl, 7 ; trap unless aligned
+  call e1 72
+  call e3 141 20 200
+  call e3 246 194 7
+  call skipud 132
+  vt = add b 2
+  if eq v K_ALOAD
+    call e3 72 139 2
+  end
+  if eq v K_ASTORE
+    call opnd vt 0
+    call e3 72 135 2
+  end
+  if eq v K_AXCHG
+    call opnd vt 0
+    call e3 72 135 2
+  end
+  if eq v K_AADD
+    call opnd vt 0
+    call e1 240
+    call e3 72 15 193
+    call e1 2
+  end
+  if eq v K_ACAS
+    call opnd vt 0
+    nw = add vt 1
+    call opnd nw 1
+    call e1 240
+    call e3 72 15 177
+    call e1 10
+  end
+  if ne v K_ASTORE
+    d = call target 0 0
+    call stslot 0 d
+  end
 endfn
 
 ; x = mbinfo | mbmagic: what the multiboot loader passed in ebx and eax (saved by the boot code)
@@ -1748,6 +1864,10 @@ fn hwstmt v:i64 nt:i64 -> i64 !os
     x = call cval 1
     call e1 205
     call e1 x
+    r = 1
+  end
+  if eq v K_ASTORE
+    call atomic v nt 1
     r = 1
   end
   ret r
@@ -2483,6 +2603,11 @@ fn target1 !os
     call die 85
   end
   v = call tv 1
+  isu = 0
+  if eq v K_USER
+    isu = 1
+    v = K_BARE
+  end
   if ne v K_BARE
     call die 85
   end
@@ -2491,6 +2616,14 @@ fn target1 !os
   k = or k f
   if ne k 0
     call die 86
+  end
+  if ne isu 0
+    call vset VUSER 1
+    call vset VCBASE UBASE
+    call vset VDBASE UDATA
+    x = add UDATA 16
+    call vset VDATA x
+    ret
   end
   call vset VBARE 1
   call vset VCBASE 0x100000
@@ -2700,6 +2833,16 @@ endfn
 
 fn start !os
   bare = call vget VBARE
+  usr = call vget VUSER
+  if ne usr 0
+    ; user entry: limit = rsp - USTK, kept in the first word of the data area
+    call e3 72 137 224
+    call e1 72
+    call e1 45
+    call e4 USTK
+    db = call vget VDBASE
+    call abs32op 72 137 4 37 5 db
+  else
   if ne bare 0
     call startbare
   else
@@ -2711,6 +2854,7 @@ fn start !os
     call e3 137 4 37
     db = call vget VDBASE
     call e4 db
+  end
   end
   call e1 232
   h = call here
@@ -2740,6 +2884,14 @@ fn start !os
     call die 91
   end
   call addcfx h mi
+  if ne usr 0
+    ; main returned its result in rax: exit(result) is syscall 0 through int 0x80, then spin
+    call e3 72 137 199
+    call e3 49 192 205
+    call e1 128
+    call e1 235
+    call e1 254
+  else
   if ne bare 0
     ; main returned: interrupts off, halt forever
     call e1 250
@@ -2753,6 +2905,7 @@ fn start !os
     call e4 60
     call e1 15
     call e1 5
+  end
   end
 endfn
 
@@ -2792,10 +2945,34 @@ fn mbhdr !os
   call put32 28 x
 endfn
 
+; NeOS user image header: magic NUSR, version, code bytes, data bytes, code base, data base; entry = code base + 32
+fn userhdr !os
+  n = call vget VCODE
+  if ugt n 0xff000
+    call die 94
+  end
+  data = call vget VDATA
+  dsz = sub data UDATA
+  if ugt dsz 0x1000000
+    call die 94
+  end
+  call put32 0 0x5253554e
+  call put32 4 1
+  call put32 8 n
+  call put32 12 dsz
+  call put64 16 UBASE
+  call put64 24 UDATA
+endfn
+
 fn elfhdr !os
   bare = call vget VBARE
   if ne bare 0
     call mbhdr
+    ret
+  end
+  usr = call vget VUSER
+  if ne usr 0
+    call userhdr
     ret
   end
   n = call vget VCODE
@@ -2860,6 +3037,10 @@ fn main -> i64 !os
   call vset VCODE HDR
   bare = call vget VBARE
   if ne bare 0
+    call vset VCODE 32
+  end
+  usr = call vget VUSER
+  if ne usr 0
     call vset VCODE 32
   end
   call start

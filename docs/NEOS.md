@@ -22,3 +22,10 @@
 | M3 capability table + first drivers (console, timer) as P-Type modules | a P-Type module prints through `!io.console` |
 | M4 RISC-V back end | `tests/test_a64.py` equivalent passes on RISC-V under QEMU |
 | M5 dP shell on the framebuffer | `p dp` scene snapshot drawn by a P-Type blitter |
+
+## User programs (`target user`, P-Type 1.2)
+
+A program whose first line is `target user` is compiled to a flat image that the NeOS kernel maps at `0x80_0000_0000`
+into its own address space and starts in ring 3. It talks to the kernel with `r = syscall NR a b c d e f` (compiled to
+`int 0x80`; the syscall numbers are in NeOS `docs/KERNEL.md`) and needs `!os` to do so. `main` returns the exit code.
+Statics live 1 MiB above the code, and there are 56 KiB of stack. No hardware forms work in ring 3 (the CPU faults them).
