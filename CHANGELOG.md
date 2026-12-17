@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **aP-LM and aP-RX**: integer-only model runtimes in P-Type. `lib/lm.p` runs a Qwen2-architecture language model (BPE tokenizer, 4-bit weights, KV cache)
+  under the self-hosted `pc`; `lib/rx.p` runs the NeOS Reflex Engine's JEPA-style model. Tools in `tools/aplm/`, tests in `tests/test_aplm.py`,
+  documented in [docs/AP-LM.md](docs/AP-LM.md).
 - **oP, Motion P-Type** (the thirteenth sister). Easing curves, springs and choreographies (`anim`, `track`, `play`) that compile to
   integer-only core P on `lib/op.p`. Retargeting a moving value is smooth and springs keep their velocity. `p op FILE` expands the
   sugar for the self-hosted compiler. See [docs/MOTION.md](docs/MOTION.md).
