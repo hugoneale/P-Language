@@ -60,6 +60,7 @@ def reads(ins, mod):
                 if S is None or S.params[j] == 'b': r.add(a[1] + 1)      # without the sig: conservative
     elif k == 'atom': r.update((ins[3], ins[3] + 1)); o(ins[4]); o(ins[5]); o(ins[6])
     elif k == 'io': o(ins[3]); o(ins[4])
+    elif k == 'hw': o(ins[3]); o(ins[4])
     elif k == 'scall':
         for a in ins[2]:
             if a[0] == 'b': r.update((a[1], a[1] + 1))
@@ -80,6 +81,9 @@ def writes(ins):
         return {d} if d is not None else set()
     if k in ('slice', 'region'):
         return {ins[1], ins[1] + 1}
+    if k == 'hw':
+        d = ins[2]
+        return set() if d is None else ({d, d + 1} if ins[1] == 'phys' else {d})
     return set()
 
 
@@ -110,7 +114,7 @@ def analyse(mod, f):
             depth -= 1
     saves = {}
     for i, ins in enumerate(body):
-        if ins[0] in ('call', 'callh', 'icall', 'scall', 'vec'):
+        if ins[0] in ('call', 'callh', 'icall', 'scall', 'vec') or (ins[0] == 'hw' and ins[1] == 'semihost'):
             lo = outer.get(i, i + 1)
             lo_end = max([end[j] for j in end if j == outer.get(i, -1)] or [i])
             used = set()

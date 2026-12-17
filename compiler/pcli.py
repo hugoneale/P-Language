@@ -40,6 +40,20 @@ def front(path, inline=True, learn=True, keep_all=False):
     mod = popt.optimize(mod, per_fn=flags); verify(mod)
     return mod, dict(dbg=dbg, text=text, designs=designs, deps=deps, back=back, srcs=srcs, inlined=ninl)
 
+def front_bare(path):
+    """the front end for --target aarch64-bare: no portable encoding (the hardware forms have none), no inlining"""
+    src = open(path).read()
+    here = os.path.dirname(os.path.abspath(path)); root = ppre.project_root(here)
+    ppre.PRAGMAS.clear()
+    text, designs, deps = ppre.preprocess(src, root, search=[here], path=path)
+    mod = None
+    try:
+        mod = parse(text); verify(mod)
+    except PError as e:
+        e.text, e.mod = text, mod
+        raise
+    return mod, dict(dbg=mod, text=text, designs=designs, deps=deps, back={}, srcs={}, inlined=0)
+
 def diag(path, e):
     msg = str(e); m = re.match(r'(?:fn \S+, )?line (\d+): (.*)', msg) or re.match(r'fn (\S+), instr (\d+): (.*)', msg)
     d = dict(ok=False, error=msg)
@@ -337,7 +351,10 @@ def main(argv):
             toml = tm.get('report', {}).get('level'); ppre.MODE = opt('--mode') or os.environ.get('P_MODE') or tm.get('build', {}).get('mode', ppre.MODE)
     except Exception: pass
     try:
-        mod, info = front(path, inline=not flag('--no-inline'), learn=not flag('--no-learn'), keep_all=flag('--keep-all') or cmd == 'test')
+        if cmd == 'build' and opt('--target') == 'aarch64-bare':
+            mod, info = front_bare(path)
+        else:
+            mod, info = front(path, inline=not flag('--no-inline'), learn=not flag('--no-learn'), keep_all=flag('--keep-all') or cmd == 'test')
     except (PError, OSError) as e:
         level, _ = preport.resolve_level(opt('--report'), ppre.MODE, ppre.PRAGMAS.get('report'), toml)
         if isinstance(e, PError) and level != 'off':
@@ -366,6 +383,14 @@ def main(argv):
         if not out: print('build needs -o OUT'); return 1
         if tgt == 'portable':
             open(out, 'wb').write(encode(mod)); print(f'wrote {out}: {len(encode(mod))} bytes ({encode(mod)[:4].decode()}, portable)')
+        elif tgt == 'aarch64-bare':
+            import pa64bare
+            img, syms, lay = pa64bare.build(mod, verify(mod))
+            open(out, 'wb').write(img)
+            open(out + '.map', 'w').write(''.join(f'{a:#x} fn {n}\n' for n, a in sorted(syms.items(), key=lambda x: x[1]))
+                                          + ''.join(f'{v:#x} {k}\n' for k, v in lay.items() if k != 'regions')
+                                          + ''.join(f'{v:#x} region {k}\n' for k, v in lay['regions'].items()))
+            print(f'wrote {out}: {len(img)} bytes aarch64 bare-metal image (load at {lay["base"]:#x}, boot with qemu-system-aarch64 -M virt -kernel) + {out}.map')
         elif tgt in ('x86_64', 'aarch64', 'riscv64'):
             import px86, pa64, prv64
             if tgt == 'x86_64':
